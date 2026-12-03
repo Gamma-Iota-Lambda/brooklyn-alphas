@@ -73,6 +73,16 @@ All content is written directly in the HTML files. There is no CMS. Open the rel
 ### Shared styles
 All visual styling lives in `style.css`. Page-specific styles are written in `<style>` blocks inside each HTML file's `<head>`. If a style change should affect every page (nav, footer, buttons, typography), edit `style.css`. If it's specific to one page, edit that page's `<style>` block.
 
+### The Founders' Day banner
+
+The home page (`index.html`) carries a gold banner for Founders' Day 2026, 120 years since Alpha Phi Alpha was founded on December 4, 1906. It names the seven Jewels and links to the fraternity's history and the chapter's.
+
+- **When it shows:** by itself, from the start of Friday, Dec. 4, to the end of Sunday, Dec. 6, 2026, New York time. Before and after that it is out of sight and takes no room. Nobody has to switch it on or take it down.
+- **To look at it on another day:** add `?founders=1` to the home page's address (`https://www.gil1906.org/?founders=1`). `?founders=0` hides it on its own days.
+- **Where it is:** the `founders-day` section at the top of `<main>` in `index.html`, with the small script under it that holds the two dates. Its look is the `FOUNDERS' DAY BANNER` part of `style.css`. Every class starts with `fd-`, but for `has-founders-day`, which the script puts on the page while the banner is up.
+- **Next year:** change the year, the count of years (in the heading and in the large number behind it), the line of years under the names, and the two dates in the script. Then make the same changes in `tests/calendar/founders-day.test.mjs`: its dates, and the year and the count in the words it checks. The two dates are midnight in New York said in universal time: `Date.UTC(2026, 11, 4, 5)` is Dec. 4 at 12:00 AM Eastern (months count from 0, and New York is 5 hours behind in December).
+- **To remove it for good:** delete the section, its script, the `FOUNDERS' DAY BANNER` part of `style.css`, and the test.
+
 ### Adding a new page
 1. Copy the structure of an existing inner page (e.g. `chapter-history.html`)
 2. Update the `<title>`, `<meta name="description">`, and `<link rel="canonical">` tags

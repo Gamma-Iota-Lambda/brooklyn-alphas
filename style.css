@@ -1518,6 +1518,201 @@ footer {
   }
 }
 
+/* ─── FOUNDERS' DAY BANNER ─── */
+/* The band at the top of the home page for Founders' Day (index.html shows it on its days).
+   Old gold with black lettering, the fraternity's colors, between the black menu bar and the
+   black hero. Its top padding makes room for the menu bar, which lies over the page. */
+.fd-banner {
+  position: relative;
+  overflow: hidden;
+  padding: calc(88px + 2.75rem) 5% 3rem;
+  background:
+    radial-gradient(ellipse at 85% 0%, rgba(250,240,190,0.55) 0%, rgba(250,240,190,0) 55%),
+    linear-gradient(135deg, var(--gold-bright) 0%, var(--gold) 70%);
+  color: var(--black);
+  border-bottom: 1px solid rgba(0,0,0,0.35);
+  animation: fadeIn 0.9s ease both;
+}
+.fd-banner[hidden] { display: none; }
+/* The number of years, very large and only an outline, behind everything else. */
+.fd-mark {
+  position: absolute;
+  right: -0.04em;
+  bottom: -0.24em;
+  font-family: 'Playfair Display', serif;
+  font-weight: 900;
+  font-style: italic;
+  font-size: clamp(11rem, 30vw, 27rem);
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: lining-nums;
+  color: transparent;
+  -webkit-text-stroke: 1.5px rgba(10,10,10,0.1);
+  pointer-events: none;
+  user-select: none;
+}
+.fd-inner {
+  position: relative;
+  max-width: 1280px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 3.5rem;
+  align-items: center;
+}
+.fd-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  margin-bottom: 1.1rem;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-weight: 700;
+  font-size: 0.82rem;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+}
+.fd-eyebrow span:first-child { background: var(--black); color: var(--gold-bright); padding: 0.4rem 0.75rem 0.38rem 0.95rem; }
+.fd-title {
+  font-family: 'Playfair Display', serif;
+  font-weight: 900;
+  font-size: clamp(2.3rem, 5.2vw, 4.4rem);
+  line-height: 1.04;
+  letter-spacing: -0.01em;
+  font-variant-numeric: lining-nums;
+  color: var(--black);
+}
+/* The fraternity's name keeps to a line of its own. */
+.fd-title em { display: block; font-style: italic; white-space: nowrap; }
+.fd-lede {
+  max-width: 34rem;
+  margin-top: 1.25rem;
+  font-size: 1.08rem;
+  font-weight: 400;
+  line-height: 1.65;
+  color: rgba(10,10,10,0.86);
+}
+.fd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.75rem; margin-top: 1.75rem; }
+/* A stand-in for Barlow Condensed until it loads, cut to the same width, so the two links keep
+   to one line and the banner keeps its height when the web font arrives. */
+@font-face {
+  font-family: 'Barlow Condensed Fallback';
+  src: local('Arial Bold'), local('Arial'), local('Liberation Sans Bold'), local('Liberation Sans');
+  font-weight: 700;
+  size-adjust: 71%;
+}
+.fd-link {
+  display: inline-block;
+  padding: 1rem 2rem;
+  background: var(--black);
+  color: var(--gold-bright);
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
+  font-weight: 700;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: background 0.2s, transform 0.2s;
+}
+.fd-link:hover { background: #262626; transform: translateY(-2px); }
+.fd-link:focus-visible, .fd-more:focus-visible { outline: 3px solid var(--black); outline-offset: 3px; }
+.fd-more {
+  padding: 0.35rem 0;
+  border-bottom: 2px solid rgba(10,10,10,0.55);
+  color: var(--black);
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
+  font-weight: 700;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: border-color 0.2s;
+}
+.fd-more:hover { border-bottom-color: var(--black); }
+/* The seven founders, each with a jewel beside his name. */
+.fd-jewels { justify-self: end; width: 100%; max-width: 30rem; }
+.fd-jewels-label {
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid rgba(10,10,10,0.4);
+  font-family: 'Barlow Condensed', sans-serif;
+  font-weight: 700;
+  font-size: 0.82rem;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+}
+.fd-jewels ul { list-style: none; margin-top: 0.4rem; }
+.fd-jewels li {
+  position: relative;
+  padding: 0.44rem 0 0.44rem 1.6rem;
+  border-bottom: 1px solid rgba(10,10,10,0.16);
+  font-family: 'Playfair Display', serif;
+  font-weight: 700;
+  font-size: 1.12rem;
+  line-height: 1.25;
+}
+.fd-jewels li::before {
+  content: '';
+  position: absolute;
+  left: 0.15rem;
+  top: 50%;
+  width: 0.5rem;
+  height: 0.5rem;
+  background: var(--black);
+  transform: translateY(-50%) rotate(45deg);
+}
+.fd-years {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin-top: 0.9rem;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-weight: 700;
+  font-size: 0.9rem;
+  letter-spacing: 0.3em;
+}
+.fd-years i { flex: 1; height: 1px; background: rgba(10,10,10,0.4); }
+/* With the banner up, the menu bar no longer lies over the hero, so the hero gives back the
+   room it kept for it. */
+.has-founders-day .hero-content { padding-top: 4rem; }
+@media (max-width: 900px) {
+  .fd-banner { padding: calc(104px + 2rem) 1.5rem 2.75rem; }
+  .fd-inner { grid-template-columns: minmax(0, 1fr); gap: 2.25rem; }
+  .fd-jewels { justify-self: start; max-width: none; }
+  .fd-jewels ul { display: grid; grid-template-columns: 1fr 1fr; column-gap: 1.5rem; }
+  .fd-jewels li { font-size: 1rem; }
+  .fd-mark { font-size: clamp(9rem, 44vw, 20rem); }
+  .has-founders-day .hero-content { padding-top: 3rem; }
+}
+@media (max-width: 600px) {
+  .fd-banner { padding: calc(104px + 1.5rem) 1.25rem 2.25rem; }
+  .fd-inner { gap: 1.9rem; }
+  .fd-eyebrow { font-size: 0.74rem; letter-spacing: 0.2em; }
+  .fd-title { font-size: clamp(1.9rem, 10.4vw, 2.6rem); }
+  /* The name fits on one line here by its size alone. Left free to break, it still shows whole
+     for a reader who has widened the spacing of the text. */
+  .fd-title em { white-space: normal; }
+  .fd-lede { font-size: 1rem; line-height: 1.6; }
+  .fd-actions { flex-direction: column; align-items: stretch; gap: 1.1rem; }
+  .fd-link { display: block; text-align: center; }
+  .fd-more { align-self: flex-start; }
+  /* On a phone the seven names are set small, in capitals, a jewel before each, to keep the
+     banner short. */
+  .fd-jewels ul { display: flex; flex-wrap: wrap; gap: 0.5rem 1.1rem; margin-top: 0.85rem; }
+  .fd-jewels li {
+    padding: 0 0 0 1.05rem;
+    border-bottom: 0;
+    font-family: 'Barlow Condensed', sans-serif;
+    font-size: 0.92rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .fd-jewels li::before { left: 0.05rem; width: 0.4rem; height: 0.4rem; }
+  .fd-years { margin-top: 1.1rem; }
+  .fd-mark { display: none; }
+}
+
 /* ─── PAGE TRANSITION ─── */
 /* Fade only. Any transform on <body>, even one that ends at translateY(0), makes it the
    containing block for position: fixed, so the nav, phone menu, and back-to-top button
