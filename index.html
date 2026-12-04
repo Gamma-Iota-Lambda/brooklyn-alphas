@@ -261,15 +261,30 @@
       if (seen && !asked) return;
 
       var root = document.documentElement;
+      function remember() {
+        // A look at it with ?founders=1 is not remembered, so it still opens on the day.
+        if (asked) return;
+        try { localStorage.setItem(KEY, '1'); } catch (e) {}
+      }
       pop.addEventListener('close', function () {
         root.classList.remove('fd-pop-open');
-        try { localStorage.setItem(KEY, '1'); } catch (e) {}
+        remember();
       });
+      // A click on the dark area around the card lands on the dialog itself. It closes the
+      // greeting only if the press began there too, so selecting the greeting's words and
+      // letting go outside the card does not.
+      var pressedOnDark = false;
+      pop.addEventListener('mousedown', function (e) { pressedOnDark = e.target === pop; });
       pop.addEventListener('click', function (e) {
-        // A click on the dark area around the card lands on the dialog itself.
         var on = e.target;
-        if (on === pop || (on.closest && on.closest('[data-fd-close], a'))) pop.close();
+        if (on === pop) { if (pressedOnDark) pop.close(); return; }
+        if (!on.closest) return;
+        // Its link: the greeting stays up while the page behind fades out, and is remembered.
+        if (on.closest('a')) remember();
+        else if (on.closest('[data-fd-close]')) pop.close();
       });
+      // Back from the history page, in a browser that kept this page just as it was left.
+      window.addEventListener('pageshow', function (e) { if (e.persisted && pop.open) pop.close(); });
 
       var opened = false;
       function open() {

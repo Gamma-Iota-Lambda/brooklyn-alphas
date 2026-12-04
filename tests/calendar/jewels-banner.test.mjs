@@ -54,7 +54,9 @@ test('it shows the seven founders, each named under his own portrait', () => {
   items.forEach((item, i) => {
     const [given, family] = JEWELS[i];
     const name = `${given} ${family}`;
-    assert.equal(words(item.match(/<figcaption>([\s\S]*?)<\/figcaption>/)[1]), name, 'the name under the portrait');
+    // The name under the portrait is for the eye. A screen reader gets it once, from the picture.
+    assert.equal(words(item.match(/<p class="fh-jewel-name" aria-hidden="true">([\s\S]*?)<\/p>/)[1]), name, 'the name under the portrait');
+    assert.doesNotMatch(item, /<figure|<figcaption/, 'no second and third reading of the name');
     assert.equal(words(item.match(/<span class="fh-jewel-family">([\s\S]*?)<\/span>/)[1]), family);
     const img = item.match(/<img [^>]*>/)[0];
     assert.equal(img.match(/alt="([^"]*)"/)[1], `Painted portrait of ${name}`, 'the picture is described for people who cannot see it');

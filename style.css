@@ -1728,6 +1728,8 @@ footer {
   box-shadow: 0 2rem 5rem rgba(0,0,0,0.65);
 }
 .fd-pop[open] { animation: fadeUp 0.5s ease both; }
+/* A browser too old to know what a dialog is would otherwise show the greeting in the page, all year. */
+.fd-pop:not([open]) { display: none; }
 .fd-pop::backdrop { background: rgba(0,0,0,0.8); }
 /* While it is open the page behind stays put. The room the scroll bar took is kept, so nothing
    moves sideways as it opens and closes. */
@@ -1735,10 +1737,13 @@ html.fd-pop-open { overflow: hidden; scrollbar-gutter: stable; }
 .fd-pop-jewels {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  /* Each portrait laps one pixel over the next, and the strip keeps a pixel of room for the last,
+     so no dark line shows between them on a screen that scales the page by 125% or 150%. */
+  padding-right: 1px;
   border-bottom: 1px solid rgba(212,160,23,0.6);
   background: #1a1a1a;
 }
-.fd-pop-jewels img { display: block; width: 100%; height: auto; aspect-ratio: 402 / 511; object-fit: cover; }
+.fd-pop-jewels img { display: block; width: calc(100% + 1px); max-width: none; height: auto; aspect-ratio: 402 / 511; object-fit: cover; }
 .fd-pop-body { position: relative; padding: 2.4rem 3.25rem 2.6rem; text-align: center; }
 .fd-pop-eyebrow {
   font-family: 'Barlow Condensed', sans-serif;

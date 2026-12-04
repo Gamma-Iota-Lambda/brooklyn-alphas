@@ -102,7 +102,9 @@ function greeting({ up = true, search = '', seen = false, storage = true, modal 
   const asked = [];
   const timers = [];
   const whenParsed = [];
+  const onWindow = {};
   const sandbox = {
+    window: { addEventListener: (type, fn) => { onWindow[type] = fn; } },
     document: {
       readyState: loading ? 'loading' : 'interactive',
       getElementById: (id) => (id === 'founders-pop' ? dialog : id === 'fd-pop-title' ? { focus: () => calls.push('focus') } : null),
@@ -118,7 +120,7 @@ function greeting({ up = true, search = '', seen = false, storage = true, modal 
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); }
   };
   vm.runInNewContext(pop[2], sandbox);
-  return { dialog, listeners, calls, kept, onPage, asked, timers, whenParsed };
+  return { dialog, listeners, calls, kept, onPage, asked, timers, whenParsed, onWindow };
 }
 const arrive = (g, how = 'onload') => g.asked.forEach((picture) => picture[how]());
 
@@ -210,31 +212,64 @@ test('closing the greeting is remembered, so each browser sees it once', () => {
   assert.equal(again.asked.length, 0);
   assert.equal(again.dialog.open, false);
 
-  // ?founders=1 is for looking at it: it opens every time.
+  // ?founders=1 is for looking at it: it opens every time, and closing it there is not
+  // remembered, so a look ahead of the day does not use up the day's own showing.
   const look = greeting({ seen: true, search: '?founders=1' });
   arrive(look);
   assert.equal(look.dialog.open, true);
+  const ahead = greeting({ search: '?founders=1' });
+  arrive(ahead);
+  ahead.dialog.close();
+  assert.equal(ahead.kept.has(KEPT), false);
+  assert.equal(ahead.onPage.has('fd-pop-open'), false);
   assert.equal(greeting({ seen: true, search: '?utm_source=x&founders=1' }).asked.length, 7);
   assert.equal(greeting({ seen: true, search: '?founders=10' }).asked.length, 0);
 });
 
-test('a click on the dark area, a Close button or the link closes it; a click on the words does not', () => {
-  const inside = (closest) => ({ closest: () => closest });
+test('a click on the dark area or a Close button closes it; a click on the words does not', () => {
+  const part = (found) => ({ closest: (selector) => (found.includes(selector) ? {} : null) });
+  const words = part([]);
   const g = greeting();
   arrive(g);
-  g.listeners.click({ target: inside(null) });
+  g.listeners.mousedown({ target: words });
+  g.listeners.click({ target: words });
   assert.equal(g.dialog.open, true, 'a click on the words');
+  // Selecting the words and letting go outside the card: the press began on the card.
+  g.listeners.mousedown({ target: words });
+  g.listeners.click({ target: g.dialog });
+  assert.equal(g.dialog.open, true, 'a drag that ends on the dark area');
+  assert.equal(g.kept.has(KEPT), false);
+  g.listeners.mousedown({ target: g.dialog });
   g.listeners.click({ target: g.dialog });
   assert.equal(g.dialog.open, false, 'a click on the dark area around the card');
+  assert.equal(g.kept.get(KEPT), '1');
 
-  for (const what of ['a Close button', 'the link to the history']) {
-    const h = greeting();
-    arrive(h);
-    h.listeners.click({ target: inside({}) });
-    assert.equal(h.dialog.open, false, what);
-    assert.equal(h.kept.get(KEPT), '1');
-  }
-  assert.match(pop[2], /closest\('\[data-fd-close\], a'\)/, 'the buttons and the link are what it looks for');
+  const h = greeting();
+  arrive(h);
+  h.listeners.mousedown({ target: part(['[data-fd-close]']) });
+  h.listeners.click({ target: part(['[data-fd-close]']) });
+  assert.equal(h.dialog.open, false, 'a Close button');
+  assert.equal(h.kept.get(KEPT), '1');
+});
+
+test('its link is remembered at once, and the greeting stays up while the page behind fades out', () => {
+  const g = greeting();
+  arrive(g);
+  g.listeners.mousedown({ target: { closest: (selector) => (selector === 'a' ? {} : null) } });
+  g.listeners.click({ target: { closest: (selector) => (selector === 'a' ? {} : null) } });
+  assert.equal(g.dialog.open, true, 'no flash of the bright page under it');
+  assert.equal(g.kept.get(KEPT), '1');
+  // Back from the history page, where the browser kept this page as it was left: shut.
+  g.onWindow.pageshow({ persisted: false });
+  assert.equal(g.dialog.open, true, 'an ordinary showing of the page changes nothing');
+  g.onWindow.pageshow({ persisted: true });
+  assert.equal(g.dialog.open, false);
+  assert.equal(g.onPage.has('fd-pop-open'), false, 'and the page can scroll again');
+});
+
+test('a browser too old for dialogs never shows the greeting in the page', () => {
+  const css = readFileSync(join(root, 'style.css'), 'utf8');
+  assert.match(css, /\.fd-pop:not\(\[open\]\) \{ display: none; \}/);
 });
 
 test('a browser that blocks storage or has no modal dialogs is left in peace', () => {
