@@ -173,6 +173,54 @@
 
   <main id="main-content">
 
+  <!-- Founders' Day, 2026: 120 years of Alpha Phi Alpha. The banner is in the page all the time
+       and stays out of sight until the script under it shows it: from the start of Friday,
+       Dec. 4, to the end of Sunday, Dec. 6, New York time. After that it is gone by itself.
+       To look at it on any other day, add ?founders=1 to the address. ?founders=0 hides it. -->
+  <section id="founders-day" class="fd-banner" aria-labelledby="fd-heading" hidden>
+    <div class="fd-mark" aria-hidden="true">120</div>
+    <div class="fd-inner">
+      <div class="fd-copy">
+        <p class="fd-eyebrow"><span>Founders' Day</span><span>December 4, 2026</span></p>
+        <h2 id="fd-heading" class="fd-title">120 Years of <em>Alpha Phi Alpha</em></h2>
+        <p class="fd-lede">On December 4, 1906, seven men founded Alpha Phi Alpha at Cornell University. The Brooklyn Alphas honor the Jewels and the work they began, carried on in Brooklyn since 1945.</p>
+        <div class="fd-actions">
+          <a href="fraternity-history.html" class="fd-link">Read the Fraternity's History&nbsp;&#8594;</a>
+          <a href="chapter-history.html" class="fd-more">The Chapter's Story Since 1945</a>
+        </div>
+      </div>
+      <div class="fd-jewels">
+        <p class="fd-jewels-label" id="fd-jewels-label">The Seven Jewels</p>
+        <ul role="list" aria-labelledby="fd-jewels-label">
+          <li>Henry Arthur Callis</li>
+          <li>Charles Henry Chapman</li>
+          <li>Eugene Kinckle Jones</li>
+          <li>George Biddle Kelley</li>
+          <li>Nathaniel Allison Murray</li>
+          <li>Robert Harold Ogle</li>
+          <li>Vertner Woodson Tandy</li>
+        </ul>
+        <p class="fd-years" aria-hidden="true"><span>1906</span><i></i><span>2026</span></p>
+      </div>
+    </div>
+  </section>
+  <script>
+    // Shows the Founders' Day banner on its days. The two times are midnight in New York, said
+    // in universal time, so the banner turns on and off at the same moment for every visitor.
+    (function () {
+      var banner = document.getElementById('founders-day');
+      if (!banner) return;
+      var from = Date.UTC(2026, 11, 4, 5);  // Friday, Dec. 4, 12:00 AM in New York
+      var until = Date.UTC(2026, 11, 7, 5); // Monday, Dec. 7, 12:00 AM in New York
+      var asked = /[?&]founders=([01])(?:&|$)/.exec(location.search);
+      var now = Date.now();
+      var show = asked ? asked[1] === '1' : now >= from && now < until;
+      if (!show) return;
+      banner.hidden = false;
+      document.body.classList.add('has-founders-day');
+    })();
+  </script>
+
   <header id="hero" role="banner">
     <div class="hero-bg"></div>
     <div class="hero-apa-crest" aria-hidden="true"><img src="apa-crest.png" alt="" /></div>
