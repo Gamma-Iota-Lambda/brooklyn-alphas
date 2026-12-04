@@ -59,6 +59,36 @@
     .fh-title { font-family:'Playfair Display',serif; font-size:clamp(2.5rem,6vw,5rem); font-weight:900; line-height:1.05; color:var(--white); }
     .fh-title em { font-style:normal; color:var(--gold-bright); }
     .fh-subtitle { margin-top:1rem; font-family:'Barlow Condensed',sans-serif; font-size:1rem; font-weight:300; letter-spacing:0.06em; color:rgba(255,255,255,0.55); }
+    /* The Seven Jewels: the row of portraits under the page's title. The pictures are in assets/jewels/. */
+    .fh-jewels { background:var(--black-soft); padding:0.5rem 5% 5rem; }
+    .fh-jewels-inner { max-width:1320px; margin:0 auto; }
+    .fh-jewels-title { display:flex; align-items:center; gap:1.5rem; margin-bottom:2.75rem; font-family:'Barlow Condensed',sans-serif; font-size:0.85rem; font-weight:600; letter-spacing:0.32em; text-transform:uppercase; color:var(--gold-bright); text-align:center; }
+    .fh-jewels-title::before,.fh-jewels-title::after { content:''; flex:1; height:1px; background:rgba(184,134,11,0.3); }
+    .fh-jewels-row { list-style:none; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2.25rem 1.25rem; }
+    .fh-jewel { min-width:0; display:flex; animation:fadeUp 0.7s ease both; }
+    .fh-jewel:nth-child(2) { animation-delay:0.07s; } .fh-jewel:nth-child(3) { animation-delay:0.14s; } .fh-jewel:nth-child(4) { animation-delay:0.21s; }
+    .fh-jewel:nth-child(5) { animation-delay:0.28s; } .fh-jewel:nth-child(6) { animation-delay:0.35s; } .fh-jewel:nth-child(7) { animation-delay:0.42s; }
+    .fh-jewel figure { display:flex; flex-direction:column; width:100%; }
+    .fh-jewel-frame { display:block; padding:5px; border:1px solid rgba(184,134,11,0.45); background:var(--black); }
+    .fh-jewel-frame img { display:block; width:100%; height:auto; aspect-ratio:402 / 511; object-fit:cover; background:#1a1a1a; }
+    .fh-jewel figcaption { flex:1; display:flex; flex-direction:column; align-items:center; padding-top:1rem; text-align:center; overflow-wrap:anywhere; }
+    .fh-jewel-given { font-family:'Barlow Condensed',sans-serif; font-size:0.76rem; font-weight:600; letter-spacing:0.14em; text-transform:uppercase; line-height:1.35; color:var(--gold-bright); }
+    .fh-jewel-family { margin-top:auto; padding-top:0.15rem; font-family:'Playfair Display',serif; font-size:clamp(1.2rem,1.75vw,1.55rem); font-weight:700; line-height:1.2; color:var(--white); }
+    @media (max-width:1180px) {
+      /* Four, then three centred under them. */
+      .fh-jewels-row { grid-template-columns:repeat(8,minmax(0,1fr)); max-width:780px; margin:0 auto; }
+      .fh-jewel { grid-column:span 2; }
+      .fh-jewel:nth-child(5) { grid-column:2 / span 2; }
+      .fh-jewel-family { font-size:1.3rem; }
+    }
+    @media (max-width:720px) {
+      .fh-jewels-row { gap:1.5rem 0.75rem; }
+      .fh-jewel-frame { padding:3px; }
+      .fh-jewel figcaption { padding-top:0.65rem; }
+      .fh-jewel-given { font-size:0.68rem; letter-spacing:0.1em; }
+      .fh-jewel-given span { display:block; }
+      .fh-jewel-family { font-size:clamp(0.85rem,3.9vw,1.2rem); }
+    }
     .fh-content { background:var(--black); padding:6rem 5%; }
     .fh-content-inner { max-width:820px; margin:0 auto; }
     .fh-lead { font-family:'Playfair Display',serif; font-size:clamp(1.15rem,2.5vw,1.4rem); font-weight:700; line-height:1.7; color:var(--white); border-left:3px solid var(--gold); padding-left:1.75rem; margin-bottom:3rem; }
@@ -83,6 +113,8 @@
     .fh-cta-buttons { display:flex; justify-content:center; gap:1rem; flex-wrap:wrap; }
     @media (max-width:600px) {
       .fh-hero { padding:6rem 1.25rem 3rem; }
+      .fh-jewels { padding:0 1.25rem 3.5rem; }
+      .fh-jewels-title { gap:1rem; margin-bottom:2rem; font-size:0.78rem; letter-spacing:0.26em; }
       .fh-content { padding:4rem 1.25rem; }
       .fh-leaders { padding:1.75rem; margin-right:8px; }
       .fh-leaders::before { display:none; }
@@ -200,6 +232,57 @@
         <p class="fh-subtitle">Founded December 4, 1906 · Cornell University · Ithaca, New York</p>
       </div>
     </div>
+
+    <!-- The Seven Jewels. One picture each in assets/jewels/, 402 by 511. -->
+    <section class="fh-jewels" aria-labelledby="fh-jewels-title">
+      <div class="fh-jewels-inner">
+        <h2 class="fh-jewels-title" id="fh-jewels-title">The Seven Jewels</h2>
+        <ul class="fh-jewels-row" role="list">
+          <li class="fh-jewel">
+            <figure>
+              <span class="fh-jewel-frame"><img src="assets/jewels/callis.jpg" width="402" height="511" alt="Painted portrait of Henry Arthur Callis" decoding="async" /></span>
+              <figcaption><span class="fh-jewel-given"><span>Henry</span> <span>Arthur</span></span> <span class="fh-jewel-family">Callis</span></figcaption>
+            </figure>
+          </li>
+          <li class="fh-jewel">
+            <figure>
+              <span class="fh-jewel-frame"><img src="assets/jewels/chapman.jpg" width="402" height="511" alt="Painted portrait of Charles Henry Chapman" decoding="async" /></span>
+              <figcaption><span class="fh-jewel-given"><span>Charles</span> <span>Henry</span></span> <span class="fh-jewel-family">Chapman</span></figcaption>
+            </figure>
+          </li>
+          <li class="fh-jewel">
+            <figure>
+              <span class="fh-jewel-frame"><img src="assets/jewels/jones.jpg" width="402" height="511" alt="Painted portrait of Eugene Kinckle Jones" decoding="async" /></span>
+              <figcaption><span class="fh-jewel-given"><span>Eugene</span> <span>Kinckle</span></span> <span class="fh-jewel-family">Jones</span></figcaption>
+            </figure>
+          </li>
+          <li class="fh-jewel">
+            <figure>
+              <span class="fh-jewel-frame"><img src="assets/jewels/kelley.jpg" width="402" height="511" alt="Painted portrait of George Biddle Kelley" decoding="async" /></span>
+              <figcaption><span class="fh-jewel-given"><span>George</span> <span>Biddle</span></span> <span class="fh-jewel-family">Kelley</span></figcaption>
+            </figure>
+          </li>
+          <li class="fh-jewel">
+            <figure>
+              <span class="fh-jewel-frame"><img src="assets/jewels/murray.jpg" width="402" height="511" alt="Painted portrait of Nathaniel Allison Murray" decoding="async" /></span>
+              <figcaption><span class="fh-jewel-given"><span>Nathaniel</span> <span>Allison</span></span> <span class="fh-jewel-family">Murray</span></figcaption>
+            </figure>
+          </li>
+          <li class="fh-jewel">
+            <figure>
+              <span class="fh-jewel-frame"><img src="assets/jewels/ogle.jpg" width="402" height="511" alt="Painted portrait of Robert Harold Ogle" decoding="async" /></span>
+              <figcaption><span class="fh-jewel-given"><span>Robert</span> <span>Harold</span></span> <span class="fh-jewel-family">Ogle</span></figcaption>
+            </figure>
+          </li>
+          <li class="fh-jewel">
+            <figure>
+              <span class="fh-jewel-frame"><img src="assets/jewels/tandy.jpg" width="402" height="511" alt="Painted portrait of Vertner Woodson Tandy" decoding="async" /></span>
+              <figcaption><span class="fh-jewel-given"><span>Vertner</span> <span>Woodson</span></span> <span class="fh-jewel-family">Tandy</span></figcaption>
+            </figure>
+          </li>
+        </ul>
+      </div>
+    </section>
 
     <div class="fh-content">
       <div class="fh-content-inner">

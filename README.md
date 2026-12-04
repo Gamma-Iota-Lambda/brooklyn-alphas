@@ -83,6 +83,16 @@ The home page (`index.html`) carries a gold banner for Founders' Day 2026, 120 y
 - **Next year:** change the year, the count of years (in the heading and in the large number behind it), the line of years under the names, and the two dates in the script. Then make the same changes in `tests/calendar/founders-day.test.mjs`: its dates, and the year and the count in the words it checks. The two dates are midnight in New York said in universal time: `Date.UTC(2026, 11, 4, 5)` is Dec. 4 at 12:00 AM Eastern (months count from 0, and New York is 5 hours behind in December).
 - **To remove it for good:** delete the section, its script, the `FOUNDERS' DAY BANNER` part of `style.css`, and the test.
 
+### The Seven Jewels banner
+
+The fraternity history page (`fraternity-history.html`) shows the seven founders' painted portraits in a row under its title, each with his name beneath.
+
+- **Layout:** seven across on a laptop or larger. On tablets and phones it is four, then three centered under them.
+- **Where it is:** the `fh-jewels` section right after the page's title block, and the `fh-jewels` and `fh-jewel` rules in that page's `<style>` block.
+- **The pictures:** `assets/jewels/`, one JPEG per founder named for his surname (`callis.jpg`, `chapman.jpg`, and so on), each 402 by 511. To swap one, save the new picture at the same size and shape under the same name. A different size also needs the `width` and `height` on its `<img>` changed.
+- **The names:** each `<li class="fh-jewel">` holds one founder: his picture, its `alt` text, and his name under it. Keep all three in step.
+- **Test:** `tests/calendar/jewels-banner.test.mjs` checks the seven names, that each sits with its own picture file, and that each file is the size the page says.
+
 ### Adding a new page
 1. Copy the structure of an existing inner page (e.g. `chapter-history.html`)
 2. Update the `<title>`, `<meta name="description">`, and `<link rel="canonical">` tags
