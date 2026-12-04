@@ -83,6 +83,28 @@ The home page (`index.html`) carries a gold banner for Founders' Day 2026, 120 y
 - **Next year:** change the year, the count of years (in the heading and in the large number behind it), the line of years under the names, and the two dates in the script. Then make the same changes in `tests/calendar/founders-day.test.mjs`: its dates, and the year and the count in the words it checks. The two dates are midnight in New York said in universal time: `Date.UTC(2026, 11, 4, 5)` is Dec. 4 at 12:00 AM Eastern (months count from 0, and New York is 5 hours behind in December).
 - **To remove it for good:** delete the section, its script, the `FOUNDERS' DAY BANNER` part of `style.css`, and the test.
 
+### The Founders' Day greeting
+
+On the same days as the banner, the home page opens a pop-up wishing the Brothers a happy 120th Founders' Day. The seven Jewels' portraits run across its top, touching, with the greeting, the fraternity's motto, a button to the fraternity's history and a Close button under them.
+
+- **When it shows:** whenever the banner is up. It has no dates of its own: its script looks for `has-founders-day`, which the banner's script puts on the page.
+- **Once for each browser:** closing it (either Close button, the Esc key, or a click on the dark area around it) or following its link is remembered in the browser under `gil-founders-day-2026`, and it does not open there again. A visitor who leaves without doing either sees it on the next visit.
+- **To look at it:** `https://www.gil1906.org/?founders=1` opens it every time, even after it has been closed. Closing it there is not remembered, so a look ahead of the day does not use up that browser's showing on the day.
+- **Where it is:** the `founders-pop` dialog right after the banner's script in `index.html`, with its own script under it. Its look is the `fd-pop` rules at the end of the `FOUNDERS' DAY BANNER` part of `style.css`. The portraits are the files in `assets/jewels/` that the fraternity history page uses. They are fetched only when the pop-up is about to open.
+- **Next year:** change the count of years in its heading and in its sentence, and the name it is remembered under (so it opens again for browsers that closed this year's). The test checks that its count matches the banner's.
+- **To remove it for good:** delete the dialog, its script, the `fd-pop` rules, and its tests at the end of `tests/calendar/founders-day.test.mjs`.
+
+### The Seven Jewels banner
+
+The fraternity history page (`fraternity-history.html`) shows the seven founders' painted portraits in a row under its title, touching one another, each with his name beneath.
+
+- **Layout:** seven across on screens 1024 pixels wide or more (laptops, and tablets on their side). On upright tablets and phones it is four, then three centered under them. Each portrait laps one pixel over the next, which keeps a dark line from showing between them on screens that scale the page by 125% or 150%.
+- **Where it is:** the `fh-jewels` section right after the page's title block, and the `fh-jewels` and `fh-jewel` rules in that page's `<style>` block.
+- **The pictures:** `assets/jewels/`, one JPEG per founder named for his surname (`callis.jpg`, `chapman.jpg`, and so on), each 402 by 511. To swap one, save the new picture at the same size and shape under the same name. A different size also needs the `width` and `height` on its `<img>` changed.
+- **The names:** each `<li class="fh-jewel">` holds one founder: his picture, its `alt` text, and his name under it. Keep all three in step. A screen reader reads the name once, from the `alt` text; the name printed under the picture is marked `aria-hidden` so it is not read a second time.
+- **Test:** `tests/calendar/jewels-banner.test.mjs` checks the seven names, that each sits with its own picture file, and that each file is the size the page says.
+- **Also used by:** the Founders' Day greeting on the home page, which shows the same seven files.
+
 ### Adding a new page
 1. Copy the structure of an existing inner page (e.g. `chapter-history.html`)
 2. Update the `<title>`, `<meta name="description">`, and `<link rel="canonical">` tags
