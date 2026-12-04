@@ -221,6 +221,82 @@
     })();
   </script>
 
+  <!-- The Founders' Day greeting: a pop-up wishing the Brothers a happy 120th, with the seven
+       Jewels' portraits (assets/jewels/) across its top. The script under it opens it on the
+       days the banner above is up, once for each browser. ?founders=1 opens it every time. -->
+  <dialog id="founders-pop" class="fd-pop" aria-labelledby="fd-pop-title" aria-describedby="fd-pop-text">
+    <div class="fd-pop-jewels" role="img" aria-label="Painted portraits of the seven Jewels: Henry Arthur Callis, Charles Henry Chapman, Eugene Kinckle Jones, George Biddle Kelley, Nathaniel Allison Murray, Robert Harold Ogle and Vertner Woodson Tandy">
+      <img src="assets/jewels/callis.jpg" width="402" height="511" alt="" loading="lazy" decoding="async" />
+      <img src="assets/jewels/chapman.jpg" width="402" height="511" alt="" loading="lazy" decoding="async" />
+      <img src="assets/jewels/jones.jpg" width="402" height="511" alt="" loading="lazy" decoding="async" />
+      <img src="assets/jewels/kelley.jpg" width="402" height="511" alt="" loading="lazy" decoding="async" />
+      <img src="assets/jewels/murray.jpg" width="402" height="511" alt="" loading="lazy" decoding="async" />
+      <img src="assets/jewels/ogle.jpg" width="402" height="511" alt="" loading="lazy" decoding="async" />
+      <img src="assets/jewels/tandy.jpg" width="402" height="511" alt="" loading="lazy" decoding="async" />
+    </div>
+    <div class="fd-pop-body">
+      <p class="fd-pop-eyebrow">Founders' Day &middot; December 4</p>
+      <h2 id="fd-pop-title" class="fd-pop-title" tabindex="-1">Happy <em>120th</em> Founders' Day, Brothers</h2>
+      <p id="fd-pop-text" class="fd-pop-text">On December 4, 1906, the seven Jewels founded Alpha Phi Alpha at Cornell University. The Brooklyn Alphas salute every Brother, near and far, as we celebrate 120 years of manly deeds, scholarship, and love for all mankind.</p>
+      <p class="fd-pop-motto">First of All, Servants of All, We Shall Transcend All</p>
+      <p class="fd-pop-from">The Brothers of Gamma Iota Lambda Chapter</p>
+      <div class="fd-pop-actions">
+        <a href="fraternity-history.html" class="fd-pop-go">Read the Fraternity's History</a>
+        <button type="button" class="fd-pop-close" data-fd-close>Close</button>
+      </div>
+      <button type="button" class="fd-pop-x" data-fd-close aria-label="Close">&#10005;</button>
+    </div>
+  </dialog>
+  <script>
+    // Opens the Founders' Day greeting on the days the banner is up (the script above decides
+    // those), once for each browser. It waits for the seven portraits so it opens whole.
+    (function () {
+      var pop = document.getElementById('founders-pop');
+      if (!pop || typeof pop.showModal !== 'function') return;
+      if (!document.body.classList.contains('has-founders-day')) return;
+      var KEY = 'gil-founders-day-2026';
+      var asked = /[?&]founders=1(?:&|$)/.test(location.search);
+      var seen = false;
+      try { seen = localStorage.getItem(KEY) === '1'; } catch (e) {}
+      if (seen && !asked) return;
+
+      var root = document.documentElement;
+      pop.addEventListener('close', function () {
+        root.classList.remove('fd-pop-open');
+        try { localStorage.setItem(KEY, '1'); } catch (e) {}
+      });
+      pop.addEventListener('click', function (e) {
+        // A click on the dark area around the card lands on the dialog itself.
+        var on = e.target;
+        if (on === pop || (on.closest && on.closest('[data-fd-close], a'))) pop.close();
+      });
+
+      var opened = false;
+      function open() {
+        if (opened) return;
+        opened = true;
+        pop.showModal();
+        root.classList.add('fd-pop-open');
+        var title = document.getElementById('fd-pop-title');
+        if (title) title.focus();
+      }
+      function begin() {
+        var pictures = pop.querySelectorAll('img');
+        var waiting = pictures.length;
+        function arrived() { if (--waiting <= 0) open(); }
+        for (var i = 0; i < pictures.length; i++) {
+          var early = new Image();
+          early.onload = early.onerror = arrived;
+          early.src = pictures[i].getAttribute('src');
+        }
+        // A slow connection: open anyway, and the portraits fill in as they come.
+        setTimeout(open, 3000);
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', begin);
+      else begin();
+    })();
+  </script>
+
   <header id="hero" role="banner">
     <div class="hero-bg"></div>
     <div class="hero-apa-crest" aria-hidden="true"><img src="apa-crest.png" alt="" /></div>

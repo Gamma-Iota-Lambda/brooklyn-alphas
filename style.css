@@ -1713,6 +1713,125 @@ footer {
   .fd-mark { display: none; }
 }
 
+/* The Founders' Day greeting: a pop-up over the home page on the banner's days, with the seven
+   Jewels' portraits across its top, touching. index.html opens it. A black card edged in gold. */
+.fd-pop {
+  width: min(46rem, calc(100% - 2rem));
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  border: 1px solid rgba(212,160,23,0.6);
+  background: var(--black);
+  color: var(--white);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 2rem 5rem rgba(0,0,0,0.65);
+}
+.fd-pop[open] { animation: fadeUp 0.5s ease both; }
+.fd-pop::backdrop { background: rgba(0,0,0,0.8); }
+/* While it is open the page behind stays put. The room the scroll bar took is kept, so nothing
+   moves sideways as it opens and closes. */
+html.fd-pop-open { overflow: hidden; scrollbar-gutter: stable; }
+.fd-pop-jewels {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid rgba(212,160,23,0.6);
+  background: #1a1a1a;
+}
+.fd-pop-jewels img { display: block; width: 100%; height: auto; aspect-ratio: 402 / 511; object-fit: cover; }
+.fd-pop-body { position: relative; padding: 2.4rem 3.25rem 2.6rem; text-align: center; }
+.fd-pop-eyebrow {
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+}
+.fd-pop-title {
+  margin-top: 0.85rem;
+  font-family: 'Playfair Display', serif;
+  font-weight: 900;
+  font-size: clamp(1.75rem, 6.4vw, 2.9rem);
+  line-height: 1.12;
+  font-variant-numeric: lining-nums;
+  text-wrap: balance;
+  color: var(--white);
+}
+.fd-pop-title em { font-style: normal; color: var(--gold-bright); }
+/* The heading takes the focus as the pop-up opens, so a screen reader starts at its top. It is
+   not a control, so it shows no ring. */
+.fd-pop-title:focus { outline: none; }
+.fd-pop-text {
+  max-width: 34rem;
+  margin: 1.2rem auto 0;
+  font-size: 1.05rem;
+  font-weight: 400;
+  line-height: 1.7;
+  color: rgba(255,255,255,0.84);
+}
+.fd-pop-motto {
+  margin-top: 1.5rem;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 0.86rem;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+}
+.fd-pop-from {
+  margin-top: 0.45rem;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 0.98rem;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  color: rgba(255,255,255,0.7);
+}
+.fd-pop-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.9rem; margin-top: 1.9rem; }
+.fd-pop-go, .fd-pop-close {
+  display: inline-block;
+  padding: 0.95rem 1.8rem;
+  border: 1px solid var(--gold-bright);
+  border-radius: 0;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+.fd-pop-go { background: var(--gold-bright); color: var(--black); }
+.fd-pop-go:hover { background: var(--gold-light); border-color: var(--gold-light); }
+.fd-pop-close { background: transparent; color: var(--gold-bright); border-color: rgba(212,160,23,0.6); }
+.fd-pop-close:hover { border-color: var(--gold-bright); color: var(--gold-light); }
+.fd-pop-x {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 0;
+  background: transparent;
+  color: rgba(255,255,255,0.75);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.fd-pop-x:hover { color: var(--gold-bright); }
+.fd-pop-go:focus-visible, .fd-pop-close:focus-visible, .fd-pop-x:focus-visible { outline: 3px solid var(--white); outline-offset: 3px; }
+@media (max-width: 600px) {
+  .fd-pop-body { padding: 2.6rem 1.25rem 1.75rem; }
+  .fd-pop-eyebrow { font-size: 0.74rem; letter-spacing: 0.2em; }
+  .fd-pop-text { font-size: 1rem; line-height: 1.6; }
+  .fd-pop-motto { font-size: 0.78rem; letter-spacing: 0.14em; }
+  .fd-pop-actions { flex-direction: column; align-items: stretch; gap: 0.7rem; }
+  .fd-pop-go, .fd-pop-close { display: block; width: 100%; text-align: center; }
+}
+
 /* ─── PAGE TRANSITION ─── */
 /* Fade only. Any transform on <body>, even one that ends at translateY(0), makes it the
    containing block for position: fixed, so the nav, phone menu, and back-to-top button
