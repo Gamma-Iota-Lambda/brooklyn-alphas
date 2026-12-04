@@ -64,14 +64,15 @@
     .fh-jewels-inner { max-width:1320px; margin:0 auto; }
     .fh-jewels-title { display:flex; align-items:center; gap:1.5rem; margin-bottom:2.75rem; font-family:'Barlow Condensed',sans-serif; font-size:0.85rem; font-weight:600; letter-spacing:0.32em; text-transform:uppercase; color:var(--gold-bright); text-align:center; }
     .fh-jewels-title::before,.fh-jewels-title::after { content:''; flex:1; height:1px; background:rgba(184,134,11,0.3); }
-    .fh-jewels-row { list-style:none; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2.25rem 1.25rem; }
+    .fh-jewels-row { list-style:none; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2.25rem 0; }
     .fh-jewel { min-width:0; display:flex; animation:fadeUp 0.7s ease both; }
     .fh-jewel:nth-child(2) { animation-delay:0.07s; } .fh-jewel:nth-child(3) { animation-delay:0.14s; } .fh-jewel:nth-child(4) { animation-delay:0.21s; }
     .fh-jewel:nth-child(5) { animation-delay:0.28s; } .fh-jewel:nth-child(6) { animation-delay:0.35s; } .fh-jewel:nth-child(7) { animation-delay:0.42s; }
     .fh-jewel figure { display:flex; flex-direction:column; width:100%; }
-    .fh-jewel-frame { display:block; padding:5px; border:1px solid rgba(184,134,11,0.45); background:var(--black); }
+    /* The portraits touch: no space between one and the next. */
+    .fh-jewel-frame { display:block; background:var(--black); }
     .fh-jewel-frame img { display:block; width:100%; height:auto; aspect-ratio:402 / 511; object-fit:cover; background:#1a1a1a; }
-    .fh-jewel figcaption { flex:1; display:flex; flex-direction:column; align-items:center; padding-top:1rem; text-align:center; overflow-wrap:anywhere; }
+    .fh-jewel figcaption { flex:1; display:flex; flex-direction:column; align-items:center; padding:1rem 0.35rem 0; text-align:center; overflow-wrap:anywhere; }
     .fh-jewel-given { font-family:'Barlow Condensed',sans-serif; font-size:0.76rem; font-weight:600; letter-spacing:0.14em; text-transform:uppercase; line-height:1.35; color:var(--gold-bright); }
     .fh-jewel-family { margin-top:auto; padding-top:0.15rem; font-family:'Playfair Display',serif; font-size:clamp(1.2rem,1.75vw,1.55rem); font-weight:700; line-height:1.2; color:var(--white); }
     @media (max-width:1180px) {
@@ -82,9 +83,8 @@
       .fh-jewel-family { font-size:1.3rem; }
     }
     @media (max-width:720px) {
-      .fh-jewels-row { gap:1.5rem 0.75rem; }
-      .fh-jewel-frame { padding:3px; }
-      .fh-jewel figcaption { padding-top:0.65rem; }
+      .fh-jewels-row { row-gap:1.5rem; }
+      .fh-jewel figcaption { padding:0.65rem 0.2rem 0; }
       .fh-jewel-given { font-size:0.68rem; letter-spacing:0.1em; }
       .fh-jewel-given span { display:block; }
       .fh-jewel-family { font-size:clamp(0.85rem,3.9vw,1.2rem); }
