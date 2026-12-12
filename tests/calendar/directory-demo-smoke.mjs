@@ -332,8 +332,13 @@ const guestForm = '#gc-view #gc-form[data-kind="guest"]';
   await shot(page, 'phone-signin');
   await drawer(page).locator('.dalt button').click();
   await page.waitForSelector(guestForm);
-  const formTop = await page.locator('#gc-form h2').evaluate((h) => h.getBoundingClientRect().top);
-  assert.ok(formTop > 0 && formTop < 500, 'the form starts in view');
+  // On a phone the masthead and the tabs fill most of the first screen, so the page brings the
+  // form up: its heading ends in the top half of the screen, below the site's menu.
+  await page.waitForFunction(() => {
+    const top = document.querySelector('#gc-form h2').getBoundingClientRect().top;
+    return top > document.querySelector('#main-nav').getBoundingClientRect().bottom && top < window.innerHeight / 2;
+  }, null, { timeout: 5000 });
+  await shot(page, 'phone-guest');
   await ctx.close();
 }
 

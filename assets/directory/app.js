@@ -1005,13 +1005,24 @@ function watchNav() {
   else window.addEventListener('resize', set);
 }
 
+const navHeight = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--nav-h')) || 0;
+const tabBar = () => $('#gc-bar');
+
 // If the reader had scrolled past the top of the view, bring it back under the nav and the tab bar.
 function viewToTop() {
-  const navH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--nav-h')) || 0;
-  const bar = $('#gc-bar');
   const sticky = window.matchMedia('(min-width: 901px)').matches;
-  const target = el.layout.getBoundingClientRect().top + window.scrollY - navH - (sticky && bar ? bar.offsetHeight : 0);
+  const target = el.layout.getBoundingClientRect().top + window.scrollY - navHeight() - (sticky ? tabBar().offsetHeight : 0);
   if (window.scrollY > target) window.scrollTo({ top: Math.max(0, target), behavior: 'auto' });
+}
+
+// The visiting-Brother form was asked for by name. On a phone the masthead and the tabs can fill
+// the first screen, so when the form's first field is still below the screen, the tabs come up
+// under the nav and the form starts right below them.
+function formIntoView(smooth) {
+  const first = S.view === 'guest' && $('#f-first_name', el.view);
+  if (!first || first.getBoundingClientRect().bottom <= window.innerHeight) return;
+  const target = tabBar().getBoundingClientRect().top + window.scrollY - navHeight();
+  window.scrollTo({ top: Math.max(0, target), behavior: smooth && !reduceMotion() ? 'smooth' : 'auto' });
 }
 
 // The address carries the view's name, so a reload or a shared link lands on the same view.
@@ -1026,6 +1037,7 @@ function showView(v) {
   if (!same) render();
   el.view.focus({ preventScroll: true });
   viewToTop();
+  formIntoView(true);
 }
 
 // "#signin" on the address asks for the sign-in drawer. The site's menu links to it from every
@@ -1051,7 +1063,7 @@ let booted = false;
 function fromHash() {
   const v = (location.hash || '').replace('#', '');
   if (v === 'signin') { signinFromHash(); return; }
-  if (VIEWS.includes(v) && v !== S.view) { S.view = v; closeDrawer(); render(); viewToTop(); }
+  if (VIEWS.includes(v) && v !== S.view) { S.view = v; closeDrawer(); render(); viewToTop(); formIntoView(true); }
 }
 // Until the page knows who is signed in, a request waits: the boot code reads the address at its end.
 window.addEventListener('hashchange', () => { if (booted) fromHash(); });
@@ -1065,6 +1077,7 @@ window.addEventListener('hashchange', () => { if (booted) fromHash(); });
     await reload();
     booted = true;
     fromHash();
+    formIntoView(false);
     if (!reduceMotion()) document.body.classList.add('gc-ready');
   } catch (e) {
     S.loadError = e.message;
