@@ -123,7 +123,15 @@ The account's card gives the reason. Whatever it is, leave the connection in pla
 
 `directory.html` (www.gil1906.org/directory) is the chapter directory. It shares the calendar's Supabase project and sign-in: brothers use the chapter code, their name, and their PIN; the media team uses its email login. The fifth migration adds it.
 
-**Getting there.** Brother Directory sits under Chapter in the site's menu on every page, phone menu included. Anyone can follow it; a visitor gets the sign-in prompt and the visiting-brother form, and nothing else. Once signed in, the calendar's top row has a Brother directory button and the directory's has Content calendar, since one sign-in covers both.
+**Getting there.** Every page of the site has a Sign in button at the top, and at the foot of the phone menu. Anyone can follow these links; none of them shows the directory to someone who is not signed in.
+
+- **Sign in** opens the directory with the sign-in drawer ready (`directory.html#signin`). Its menu has three entries: Brother Directory (the same thing), Content Calendar (`calendar.html#signin`, the calendar with its sign-in drawer open), and Visiting Brothers: Add Your Info (`directory.html#guest`, the visiting-Brother form). A Brother who is already signed in gets the page itself and a note saying so.
+- **Chapter** in the menu has Brother Directory, which opens the page, and Visiting Brothers, which opens the form.
+- **The phone menu** has the same: Sign in and "Visiting Brother? Add your info" at the foot, and both entries under Chapter.
+- **On the page, signed out,** a visitor sees two cards and nothing else: Gamma Iota Lambda Brothers, with Sign in, and Visiting Brothers, with Add your info. The buttons under the page title and the Visiting Brothers tab lead to the same two places. The sign-in drawer has a line for a visiting Brother that opens the form, and the form has one for a GIL Brother that opens the drawer, for anyone who took the wrong one.
+- **Once signed in,** the calendar's top row has a Brother directory button and the directory's has Content calendar, since one sign-in covers both. The Visiting Brothers tab goes away; a signed-in Brother who opens the form from the menu (to hand his phone to a visiting Brother, say) still gets it, with a link back to the directory.
+
+On `directory.html` and `calendar.html` the menu's links to the page they are on are written as the `#signin` or `#guest` part alone, and the page acts on the change. `#signin` comes off the address once the drawer is open, so the same link works a second time.
 
 - **Who sees what.** Visitors see nothing. Brothers see every brother's name, standing, crossing date, birthday (month and day), chapter of initiation, and the phone, email, and city each brother chooses to share. Street addresses, birth years, emergency contacts, and notes are for the brother himself and the media team. The database enforces it; the page only shows what it is allowed to read.
 - **Self-service.** Under My record, a brother picks his name and confirms it with the last four digits of the phone on file, then edits his own record. A brother with no record adds himself, marked for the media team to confirm. When a number changed or none is on file, the media team links the record to his sign-in under Manage.
