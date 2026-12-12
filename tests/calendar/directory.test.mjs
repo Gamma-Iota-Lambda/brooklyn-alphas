@@ -361,6 +361,22 @@ test('signed out, the page offers two ways in, and the sign-in drawer and the fo
   assert.match(app, /Sign in, then Visiting Brothers; or Chapter, then Visiting Brothers/, 'How it works says where the form is in the menu');
 });
 
+test('the Visiting Brothers card carries the QR code for the form', () => {
+  const app = siteFile('assets/directory/app.js');
+  const ways = app.slice(app.indexOf('function renderWays()'), app.indexOf('// ---------------------------------------------------------------- directory'));
+  const guest = [...ways.matchAll(/<section class="mycard way"[^>]*>([\s\S]*?)<\/section>/g)].map((m) => m[1])[1];
+  assert.match(guest, /<figure class="way-qr">\s*<img src="assets\/directory\/visiting-qr\.png" width="128" height="128" alt="QR code that opens the visiting Brothers form on a phone">/);
+  assert.match(guest, /<figcaption>Scan with your phone's camera to add your info there\.<\/figcaption>/);
+  assert.ok(guest.indexOf('way-qr') < guest.indexOf('data-view="guest"'), 'the code sits above the button');
+  // The picture itself: a square PNG, big enough to scan off a screen. It encodes
+  // https://www.gil1906.org/directory.html#guest, so it has to be remade if that address changes.
+  const png = readFileSync(new URL('../../assets/directory/visiting-qr.png', import.meta.url));
+  assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+  assert.equal(png.readUInt32BE(16), png.readUInt32BE(20), 'square');
+  assert.ok(png.readUInt32BE(16) >= 400, 'at least 400px across');
+  assert.match(siteFile('assets/directory/directory.css'), /\.gc \.way-qr img \{[^}]*background: #fff/, 'on white, so cameras can read it');
+});
+
 test('"#signin" and "#guest" from the site menu: both pages act on a change of hash, and "#signin" comes off the address', () => {
   const dir = siteFile('assets/directory/app.js');
   const cal = siteFile('assets/calendar/app.js');

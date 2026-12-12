@@ -207,6 +207,10 @@ function renderWays() {
       <div><p class="eyebrow">No sign-in needed</p><h2 id="gc-way-guest">Visiting Brothers</h2></div>
       <p class="way-do">Add your information so the chapter knows how to reach you.</p>
       <p class="muted">For Brothers from another chapter, or not affiliated with one yet. Only the chapter's membership and media teams see what you enter.</p>
+      <figure class="way-qr">
+        <img src="assets/directory/visiting-qr.png" width="128" height="128" alt="QR code that opens the visiting Brothers form on a phone">
+        <figcaption>Scan with your phone's camera to add your info there.</figcaption>
+      </figure>
       <div class="btnrow"><button class="btn primary" data-act="view" data-view="guest">Add your info</button></div>
     </section>
   </div>`;
