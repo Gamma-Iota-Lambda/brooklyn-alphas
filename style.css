@@ -47,6 +47,31 @@ body {
 }
 
 /* ─── NAV ─── */
+/* Stand-ins for Barlow Condensed until it loads: Arial, cut to the same width at each weight,
+   so the bar is as wide before the web font arrives as after and nothing in it jumps or wraps.
+   (The 700 weight is declared with the Founders' Day banner, further down.) */
+@font-face {
+  font-family: 'Barlow Condensed Fallback';
+  src: local('Arial'), local('Liberation Sans'), local('Roboto');
+  font-weight: 300;
+  size-adjust: 64%;
+}
+@font-face {
+  font-family: 'Barlow Condensed Fallback';
+  src: local('Arial'), local('Liberation Sans'), local('Roboto');
+  font-weight: 400;
+  size-adjust: 66%;
+}
+@font-face {
+  font-family: 'Barlow Condensed Fallback';
+  src: local('Arial Bold'), local('Arial'), local('Liberation Sans Bold'), local('Liberation Sans'), local('Roboto Bold'), local('Roboto');
+  font-weight: 600;
+  size-adjust: 69%;
+}
+/* The bar, left to right: logo, links, social icons, Sign in, RSVP Meeting (and, on small
+   screens, the menu button). The links take the room between the logo and the buttons and
+   spread out in it. As the screen narrows the bar gives parts up in steps, so the links never
+   wrap and never touch the logo: see RESPONSIVE, after the MOBILE NAV section. */
 #main-nav {
   position: fixed;
   top: 0; left: 0; right: 0;
@@ -63,46 +88,71 @@ body {
   background: rgba(10,10,10,0.97);
   border-bottom: 1px solid rgba(184,134,11,0.25);
 }
+/* One gold ring for everything in the bar and the phone menu that the keyboard can reach. */
+#main-nav a:focus-visible,
+#main-nav button:focus-visible,
+.nav-mobile-menu a:focus-visible,
+.nav-mobile-menu button:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 3px;
+}
 .nav-logo {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: 2.5rem;
   text-decoration: none;
 }
 .nav-crest {
+  flex: none;
   width: 72px;
   height: 72px;
   object-fit: contain;
   mix-blend-mode: lighten;
   filter: brightness(1.1);
 }
+/* The name stays on one line each. If it ever cannot fit, it is cut short at the edge rather
+   than wrapping, which would make the bar taller and push the page down. */
 .nav-logo-text {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
-.nav-logo-text span:first-child {
-  font-family: 'Barlow Condensed', sans-serif;
+.nav-logo-text > span:first-child {
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
   font-weight: 700;
   font-size: 0.9rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--gold);
 }
-.nav-logo-text span:last-child {
-  font-family: 'Barlow Condensed', sans-serif;
+.nav-logo-text > span:last-child {
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
   font-weight: 300;
   font-size: 0.7rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: rgba(255,255,255,0.75);
 }
+/* The links spread to fill the room they are given: never closer together than 1.1rem, never
+   further apart than 2.5rem (the max-width is the seven labels plus six gaps of 2.5rem). Room
+   left over after that goes either side of the list, through the auto margins. */
 .nav-links {
   display: flex;
-  gap: 2.5rem;
+  justify-content: space-between;
+  gap: 1.1rem;
+  flex: 1 0 auto;
+  max-width: 46.85rem;
+  margin: 0 auto;
   list-style: none;
+  white-space: nowrap;
 }
 .nav-links a {
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
   font-weight: 400;
   font-size: 0.8rem;
   letter-spacing: 0.14em;
@@ -113,68 +163,70 @@ body {
 }
 .nav-links a:hover { color: var(--gold-bright); }
 .nav-cta {
-  font-family: 'Barlow Condensed', sans-serif;
+  flex: none;
+  margin-left: 0.6rem;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
   font-weight: 600;
   font-size: 0.75rem;
+  line-height: 1.2;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--black);
   background: var(--gold);
   padding: 0.6rem 1.4rem;
   text-decoration: none;
+  white-space: nowrap;
   transition: background 0.2s, transform 0.2s;
 }
 .nav-cta:hover { background: var(--gold-bright); transform: translateY(-1px); }
-/* Sign in: brothers' way into the content calendar (calendar.html) */
+/* Sign in, on every page: the button goes to the Brother Directory's sign-in, and its menu
+   lists what one sign-in opens (the directory and the content calendar) and where a visiting
+   Brother adds his details. */
+.nav-account {
+  flex: none;
+  margin-left: 0.75rem;
+}
 .nav-signin {
-  font-family: 'Barlow Condensed', sans-serif;
+  display: block;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
   font-weight: 600;
   font-size: 0.75rem;
+  line-height: 1.2;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--gold);
   border: 1px solid rgba(184,134,11,0.5);
   padding: calc(0.6rem - 1px) 1.2rem;
-  margin: 0 0.6rem 0 0.75rem;
   text-decoration: none;
   white-space: nowrap;
   transition: border-color 0.2s, color 0.2s;
 }
-.nav-signin:hover { border-color: var(--gold); color: var(--gold-bright); }
-/* The home page's nav carries the Sign in button. To make room, it drops the social icons below
-   1600px (they stay in the mobile menu and the Contact section) and tightens link spacing on
-   smaller laptops. */
-@media (max-width: 1599px) {
-  #main-nav.has-signin .nav-social { display: none; }
-}
-@media (max-width: 1279px) {
-  #main-nav.has-signin .nav-links { gap: 1.6rem; }
-}
-@media (max-width: 1100px) {
-  #main-nav.has-signin .nav-links { gap: 1.1rem; }
-  #main-nav.has-signin .nav-signin { padding: calc(0.5rem - 1px) 0.75rem; letter-spacing: 0.12em; margin: 0 0.4rem 0 0.6rem; }
-}
+.nav-signin:hover,
+.nav-account:hover .nav-signin,
+.nav-account:focus-within .nav-signin { border-color: var(--gold); color: var(--gold-bright); }
 
 /* ─── NAV SOCIAL ICONS ─── */
 .nav-social {
   display: flex;
   align-items: center;
-  gap: 0.15rem;
-  margin-right: 1rem;
+  flex: none;
+  gap: 0.125rem;
+  margin-left: 2rem;
 }
 .nav-social a {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  color: rgba(255,255,255,0.45);
+  width: 32px;
+  height: 32px;
+  color: rgba(255,255,255,0.72);
   text-decoration: none;
   transition: color 0.2s;
   border-radius: 2px;
 }
-.nav-social a:hover { color: var(--gold-bright); }
-.nav-social svg { width: 14px; height: 14px; fill: currentColor; }
+.nav-social a:hover,
+.nav-social a:focus-visible { color: var(--gold-bright); }
+.nav-social svg { width: 16px; height: 16px; fill: currentColor; }
 
 /* ─── NAV DROPDOWN ─── */
 .nav-dropdown { position: relative; }
@@ -208,7 +260,7 @@ body {
 .nav-dropdown-menu li a {
   display: block;
   padding: 0.65rem 1.25rem;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
   font-size: 0.72rem;
   font-weight: 400;
   letter-spacing: 0.14em;
@@ -218,14 +270,36 @@ body {
   transition: color 0.2s, background 0.2s;
   white-space: nowrap;
 }
-.nav-dropdown-menu li a:hover {
+.nav-dropdown-menu li a:hover,
+.nav-dropdown-menu li a:focus-visible {
   color: var(--gold-bright) !important;
   background: rgba(184,134,11,0.07);
 }
-.nav-dropdown:hover .nav-dropdown-menu {
+/* The ring sits inside a menu row, where there is room for it. */
+#main-nav .nav-dropdown-menu li a:focus-visible { outline-offset: -3px; }
+/* A menu opens under the pointer, and for the keyboard when focus is on its link or inside it. */
+.nav-dropdown:hover .nav-dropdown-menu,
+.nav-dropdown:focus-within .nav-dropdown-menu {
   visibility: visible;
   opacity: 1;
   pointer-events: auto;
+}
+/* A click leaves focus on the link that was clicked. For a link that stays on the same page
+   (Meetings on the home page, Sign in on the directory) that would hold the menu open after
+   the pointer has left, so only focus that came from the keyboard keeps a menu open. */
+@supports selector(:has(a)) {
+  .nav-dropdown:focus-within:not(:hover):not(:has(:focus-visible)) .nav-dropdown-menu {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+/* The Sign in menu hangs from the right edge of its button, so it cannot leave the screen. */
+.nav-account-menu {
+  top: calc(100% + 6px);
+  left: auto;
+  right: 0;
+  transform: none;
 }
 
 /* ─── HERO ─── */
@@ -1294,7 +1368,7 @@ footer {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
   text-transform: uppercase;
 }
 .mobile-menu-name span:first-child {
@@ -1329,14 +1403,15 @@ footer {
 }
 
 /* Only this middle part scrolls. min-height: 0 lets it shrink below its content so the
-   overflow lands here instead of pushing the foot off the screen. */
+   overflow lands here instead of pushing the foot off the screen. On a tablet the links keep
+   to a column 30rem wide in the middle of the screen, in line with the buttons in the foot. */
 .mobile-menu-links {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
-  padding: 0.5rem 1.5rem 1.5rem;
+  padding: 0.5rem max(1.5rem, calc(50% - 15rem)) 1.5rem;
   counter-reset: menu-section;
   animation: menuLinksIn 0.4s ease backwards;
 }
@@ -1364,7 +1439,7 @@ footer {
   content: counter(menu-section, decimal-leading-zero);
   flex: none;
   min-width: 1.4rem;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
   font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.15em;
@@ -1386,27 +1461,36 @@ footer {
 .mobile-nav-link.mobile-nav-featured { color: var(--gold-bright); }
 .mobile-nav-link:active { color: var(--gold-bright); }
 
+/* The foot is pinned to the bottom of the screen, so it is kept short: the icons, the two
+   buttons, and one line of smaller links. On a tablet its rows stop at a comfortable width
+   instead of stretching from edge to edge. */
 .mobile-menu-foot {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
-  padding: 1rem 1.25rem max(1rem, env(safe-area-inset-bottom));
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.8rem 1.25rem max(0.45rem, env(safe-area-inset-bottom));
   border-top: 1px solid rgba(184,134,11,0.2);
   background: rgba(17,17,17,0.9);
+}
+.mobile-menu-foot > * {
+  width: 100%;
+  max-width: 30rem;
 }
 .mobile-social-row {
   display: flex;
   justify-content: center;
-  gap: 0.6rem;
+  gap: 0.5rem;
 }
 .mobile-social-row a {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px; height: 40px;
+  flex: none;
+  width: 44px; height: 44px;
   border: 1px solid rgba(184,134,11,0.25);
-  color: rgba(255,255,255,0.6);
+  color: rgba(255,255,255,0.72);
   text-decoration: none;
   transition: color 0.2s, border-color 0.2s, background 0.2s;
 }
@@ -1415,25 +1499,27 @@ footer {
   border-color: var(--gold);
   background: rgba(184,134,11,0.08);
 }
-.mobile-social-row svg { width: 16px; height: 16px; fill: currentColor; }
+.mobile-social-row svg { width: 18px; height: 18px; fill: currentColor; }
 .mobile-menu-actions {
   display: flex;
   gap: 0.6rem;
 }
 .mobile-menu-actions a {
-  flex: 1;
-  padding: 0.95rem 1rem;
-  font-family: 'Barlow Condensed', sans-serif;
+  flex: 1 1 0;
+  padding: 0.9rem 0.5rem;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
   font-size: 0.85rem;
   font-weight: 700;
+  line-height: 1.2;
   letter-spacing: 0.2em;
   text-transform: uppercase;
   text-align: center;
   text-decoration: none;
+  white-space: nowrap;
   transition: background 0.2s, color 0.2s, border-color 0.2s;
 }
 .mobile-menu-actions .mobile-signin {
-  padding: calc(0.95rem - 1px) 1rem;
+  padding: calc(0.9rem - 1px) calc(0.5rem - 1px);
   border: 1px solid rgba(184,134,11,0.55);
   color: var(--gold-bright);
 }
@@ -1443,17 +1529,83 @@ footer {
   color: var(--black);
 }
 .mobile-menu-actions .mobile-cta:active { background: var(--gold-bright); }
+/* Under the buttons: where a visiting Brother adds his details, and the content calendar. */
+.mobile-menu-more {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 1.1rem;
+  margin-top: -0.45rem;
+}
+.mobile-menu-more a {
+  padding: 0.6rem 0.1rem;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
+  font-size: 0.92rem;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: 0.03em;
+  color: rgba(255,255,255,0.8);
+  text-decoration: underline;
+  text-decoration-color: rgba(212,160,23,0.65);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+  white-space: nowrap;
+  transition: color 0.2s;
+}
+.mobile-menu-more a:active { color: var(--gold-bright); }
+/* On the narrowest phones the two links are set a little smaller, to stay on one line. */
+@media (max-width: 359px) {
+  .mobile-menu-more { gap: 0 0.7rem; }
+  .mobile-menu-more a { font-size: 0.85rem; letter-spacing: 0.02em; }
+}
 /* Phones keep :hover stuck on whatever was last tapped, so hover colors only apply where
    there is a real pointer. */
 @media (hover: hover) {
   .mobile-menu-close:hover { background: rgba(184,134,11,0.12); border-color: var(--gold); }
   .mobile-nav-link:hover { color: var(--gold-bright); }
   .mobile-social-row a:hover { color: var(--gold-bright); border-color: var(--gold); background: rgba(184,134,11,0.08); }
+  .mobile-menu-more a:hover { color: var(--gold-bright); }
 }
 
 /* ─── RESPONSIVE ─── */
-@media (max-width: 1100px) {
+/* The menu bar gives parts up in steps as the screen narrows, the same on every page:
+     under 1560px       "Programs & Initiatives" reads "Programs"
+     under 1440px       the logo's second line reads "The Brooklyn Alphas" only
+     under 1340px       the social icons leave the bar (they stay in the phone menu)
+     under 1200px       the bar's side padding and its two buttons tighten
+     1100px and under   the links give way to the menu button; Sign in and RSVP Meeting stay,
+                        and the logo's second line is whole again
+     900px and under    crest, name and menu button only
+     under 430px        the logo's second line is short again
+   Each step is set where the next thing would no longer fit with about 1.5rem between the
+   links. A step counts the scrollbar as part of the screen but the bar does not get that
+   room, so every step leaves at least 17px to spare. */
+@media (max-width: 1559px) {
+  .nav-wide { display: none; }
+  .nav-logo { margin-right: 2rem; }
+  /* the seven labels, with "Programs" short, plus six gaps of 2rem */
+  .nav-links { max-width: 38.45rem; }
+  .nav-social { margin-left: 1.5rem; }
+}
+@media (max-width: 1439px) {
+  .nav-logo-est { display: none; }
+}
+@media (max-width: 1339px) {
   .nav-social { display: none; }
+  .nav-account { margin-left: 2rem; }
+}
+@media (max-width: 1199px) {
+  #main-nav { padding: 0.5rem 1.25rem; }
+  .nav-account { margin-left: 1.5rem; }
+  .nav-signin { padding: calc(0.6rem - 1px) 0.8rem; }
+  .nav-cta { padding: 0.6rem 1rem; }
+}
+@media (max-width: 1100px) {
+  .nav-links { display: none; }
+  .nav-hamburger { display: flex; margin-left: 0.75rem; }
+  .nav-account { margin-left: auto; }
+  /* With the links gone there is room for the whole second line again. */
+  .nav-logo-est { display: inline; }
 }
 @media (max-width: 900px) {
   /* The nav stays on screen, so on phones it slims down once the page scrolls, and in-page
@@ -1467,11 +1619,10 @@ footer {
   }
   .nav-crest { transition: width 0.3s, height 0.3s; }
   #main-nav.scrolled .nav-crest { width: 52px; height: 52px; }
-  .nav-links { display: none; }
-  .nav-hamburger { display: flex; }
+  .nav-logo { margin-right: 0; }
+  .nav-hamburger { flex: none; margin-left: 0; }
   .nav-cta { display: none; }
-  .nav-signin { display: none; }
-  .nav-social { display: none; }
+  .nav-account { display: none; }
   .hero-content { padding: 7rem 1.5rem 4rem; }
   .hero-subtitle { max-width: 100%; }
   .hero-year { display: none; }
@@ -1486,6 +1637,14 @@ footer {
   .history-timeline::before { left: 3.5rem; }
   .timeline-item { grid-template-columns: 3rem 1fr; }
   .timeline-item::before { left: 3.5rem; }
+}
+/* On the narrowest phones the whole second line would run into the menu button. */
+@media (max-width: 429px) {
+  .nav-logo-est { display: none; }
+}
+/* The smallest phones give the name a little more room. The bar stays the same height. */
+@media (max-width: 359px) {
+  #main-nav { padding: 1rem 1.25rem; }
 }
 
 @media (max-width: 600px) {
@@ -1594,10 +1753,11 @@ footer {
 }
 .fd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.75rem; margin-top: 1.75rem; }
 /* A stand-in for Barlow Condensed until it loads, cut to the same width, so the two links keep
-   to one line and the banner keeps its height when the web font arrives. */
+   to one line and the banner keeps its height when the web font arrives. The menu bar uses it
+   too, with its lighter weights (see NAV, at the top). */
 @font-face {
   font-family: 'Barlow Condensed Fallback';
-  src: local('Arial Bold'), local('Arial'), local('Liberation Sans Bold'), local('Liberation Sans');
+  src: local('Arial Bold'), local('Arial'), local('Liberation Sans Bold'), local('Liberation Sans'), local('Roboto Bold'), local('Roboto');
   font-weight: 700;
   size-adjust: 71%;
 }
@@ -1835,6 +1995,112 @@ html.fd-pop-open { overflow: hidden; scrollbar-gutter: stable; }
   .fd-pop-motto { font-size: 0.78rem; letter-spacing: 0.14em; }
   .fd-pop-actions { flex-direction: column; align-items: stretch; gap: 0.7rem; }
   .fd-pop-go, .fd-pop-close { display: block; width: 100%; text-align: center; }
+}
+
+/* ─── FOR BROTHERS (HOME PAGE) ─── */
+/* The black band under Chapter Meetings on the home page (the "brothers" section of index.html):
+   two cards, one for the chapter's Brothers to sign in to the Brother Directory, one for visiting
+   Brothers to add their details. Side by side from 800px wide, one above the other below that.
+   Every class of its own starts with "brothers-". */
+#brothers {
+  background: var(--black);
+  border-bottom: 1px solid rgba(184,134,11,0.12);
+}
+.brothers-inner { max-width: 1200px; margin: 0 auto; }
+#brothers .section-label { font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif; }
+#brothers .section-title { text-wrap: balance; }
+.brothers-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 2rem;
+  margin-top: 3rem;
+}
+.brothers-card {
+  display: flex;
+  flex-direction: column;
+  padding: 2.25rem 2.25rem 2.5rem;
+  border: 1px solid rgba(184,134,11,0.3);
+  border-top: 3px solid var(--gold);
+  background: rgba(184,134,11,0.04);
+}
+.brothers-card-label {
+  margin-bottom: 0.9rem;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
+  font-weight: 600;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+}
+.brothers-card-title {
+  font-family: 'Playfair Display', serif;
+  font-weight: 900;
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  line-height: 1.2;
+  color: var(--white);
+}
+.brothers-card-text {
+  max-width: 34rem;
+  margin-top: 1rem;
+  font-size: 1rem;
+  line-height: 1.7;
+  color: rgba(255,255,255,0.75);
+  text-wrap: pretty;
+}
+/* A few words that stay together on one line, so the last line of a card is never one word. */
+.brothers-nowrap { white-space: nowrap; }
+/* The buttons sit at the foot of each card, so the two line up whatever the length of the text. */
+.brothers-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.75rem;
+  margin-top: auto;
+  padding-top: 2rem;
+}
+.brothers-btn {
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
+  line-height: 1.2;
+  text-align: center;
+}
+/* The second, quieter link beside a button. Its box is 44px tall, for a thumb. */
+.brothers-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif;
+  font-weight: 600;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: rgba(212,160,23,0.55);
+  text-underline-offset: 0.45em;
+  color: var(--gold-bright);
+  transition: color 0.2s, text-decoration-color 0.2s;
+}
+.brothers-more:hover { color: var(--gold-light); text-decoration-color: var(--gold-light); }
+.brothers-btn:focus-visible, .brothers-more:focus-visible { outline: 3px solid var(--white); outline-offset: 3px; }
+/* Side by side, the two cards share their rows: label, title, text, buttons. The buttons then
+   start level even where the first card's second link has dropped under its button. A browser
+   that cannot share rows keeps the buttons at the foot of each card instead. */
+@supports (grid-template-rows: subgrid) {
+  .brothers-card { display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 0; }
+  .brothers-card-actions { margin-top: 0; align-self: start; }
+}
+@media (max-width: 799px) {
+  .brothers-grid { grid-template-columns: minmax(0, 1fr); row-gap: 1.5rem; margin-top: 2.25rem; }
+  .brothers-card { display: flex; grid-row: auto; }
+  .brothers-card-actions { align-self: stretch; }
+}
+@media (max-width: 600px) {
+  .brothers-card { padding: 1.75rem 1.5rem 2rem; }
+  .brothers-card-actions { flex-direction: column; align-items: stretch; gap: 0.35rem; padding-top: 1.6rem; }
+  .brothers-btn { display: block; }
+  .brothers-more { align-self: center; }
 }
 
 /* ─── PAGE TRANSITION ─── */

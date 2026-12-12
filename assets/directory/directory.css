@@ -85,3 +85,18 @@
 /* the visiting-brother form */
 .gc .hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .gc .thanks { max-width: 640px; }
+
+/* signed out: the two ways in, side by side, one above the other on phones */
+.gc .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.gc .way { gap: 12px; max-width: none; }
+.gc .way h2 { margin-top: 4px; text-wrap: balance; }
+.gc .way p { max-width: 56ch; margin: 0; }
+.gc .way .way-do { font-size: 16.5px; line-height: 1.45; }
+.gc .way .btnrow { margin-top: auto; padding-top: 8px; }
+@media (max-width: 760px) { .gc .ways { grid-template-columns: minmax(0, 1fr); } }
+/* on the smallest phones the three tabs a visitor sees fit without scrolling sideways */
+@media (max-width: 360px) { .gc .tabs { gap: 2px; } .gc .tab { padding: 8px; font-size: 13px; } }
+
+/* the sign-in drawer's line for a visiting Brother: it stays in view above the buttons */
+.gc .dalt { margin: 0; padding: 11px 22px; border-top: 1px solid var(--line); background: var(--ground); color: var(--muted); font-size: 13.5px; }
+.gc .dalt .btn.link { font-size: inherit; white-space: normal; text-align: left; }
