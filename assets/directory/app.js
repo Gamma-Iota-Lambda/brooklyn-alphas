@@ -36,8 +36,8 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(`gildir:${k}`); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(`gildir:${k}`, JSON.stringify(v)); } catch { /* ignore */ } }
 };
+const VIEWS = ['directory', 'celebrations', 'me', 'messages', 'manage', 'guide', 'guest'];
 const hashView = (location.hash || '').replace('#', '');
-const wantsSignin = hashView === 'signin';
 const FILTERS = [
   { key: 'all', label: 'Everyone' }, { key: 'current', label: 'Current' }, { key: 'life', label: 'Life members' },
   { key: 'not-current', label: 'Not current' }, { key: 'visiting', label: 'Visiting' }, { key: 'deceased', label: 'Omega Chapter' }, { key: 'unclaimed', label: 'Not claimed yet' }
@@ -47,7 +47,7 @@ const FILTERS = [
 const S = {
   role: 'visitor', me: null, account: null, settings: { ready: true, email_ready: false },
   list: [], byId: new Map(), loaded: false, mine: null, loadError: '',
-  view: ['directory', 'celebrations', 'me', 'messages', 'manage', 'guide', 'guest'].includes(hashView) ? hashView : 'directory',
+  view: VIEWS.includes(hashView) ? hashView : 'directory',
   guest: { done: null },
   q: '', filter: 'all',
   drawer: null,
@@ -123,7 +123,7 @@ function renderShell() {
   } else if (S.account && !S.account.anonymous) {
     a = '<button class="btn primary" data-act="signin" data-mode="staff">Finish media team sign-in</button><button class="btn quiet" data-act="signout">Sign out</button>';
   } else {
-    a = '<button class="btn primary" data-act="signin">Sign in</button><button class="btn" data-act="view" data-view="guest">Visiting brother?</button>';
+    a = '<button class="btn primary" data-act="signin">Sign in</button><button class="btn" data-act="view" data-view="guest">Visiting Brother? Add your info</button>';
   }
   if (isStaff()) a += `<button class="btn" data-act="add">${ICON.plus}Add a brother</button>`;
   // One sign-in covers the directory and the calendar, so each links to the other.
@@ -131,12 +131,17 @@ function renderShell() {
   el.actions.innerHTML = a;
   el.count.innerHTML = S.loaded ? `<span class="countdown"><b>${S.list.filter((b) => b.status === 'current').length}</b> current brothers · <b>${S.list.length}</b> on the roll</span>` : '';
 
+  // Signed out, every view but the form and the guide shows the two ways in, under Directory.
+  const shown = signedIn() || S.view === 'guest' || S.view === 'guide' ? S.view : 'directory';
   for (const t of el.tabs.querySelectorAll('.tab')) {
     const v = t.dataset.view;
-    t.setAttribute('aria-selected', v === S.view);
+    t.setAttribute('aria-selected', v === shown);
     if (v === 'messages' || v === 'manage') t.hidden = !isStaff();
     if (v === 'me') t.hidden = !isBrother();
     if (v === 'celebrations') t.hidden = !signedIn();
+    // The visiting-Brother form is for people with no sign-in. A signed-in Brother who opens it
+    // from the site's menu still gets its tab while he is on it, so the tabs show where he is.
+    if (v === 'guest') t.hidden = signedIn() && S.view !== 'guest';
   }
   const pending = isStaff() ? S.list.filter((b) => b.pending).length : 0;
   el.pendingBadge.hidden = !pending; el.pendingBadge.textContent = pending;
@@ -179,13 +184,7 @@ function renderMain() {
     return;
   }
   if (S.view === 'guest') { el.layout.classList.add('solo'); renderGuest(); return; }
-  if (!signedIn() && S.view !== 'guide') {
-    el.view.innerHTML = emptyHTML('Brothers only', 'Sign in to see the directory',
-      `The directory is for brothers of Gamma Iota Lambda. Sign in with the chapter code the first time, then with your name and PIN, the same way as the content calendar. Ask ${esc(CONTACT)} for the code.`,
-      '<div class="btns"><button class="btn primary" data-act="signin">Sign in</button><button class="btn" data-act="view" data-view="guest">Visiting brother? Add your info</button><button class="btn quiet" data-act="view" data-view="guide">How it works</button></div>');
-    el.layout.classList.add('solo');
-    return;
-  }
+  if (!signedIn() && S.view !== 'guide') { el.layout.classList.add('solo'); renderWays(); return; }
   el.layout.classList.toggle('solo', S.view !== 'directory');
   if (S.view === 'directory') renderDirectory();
   else if (S.view === 'celebrations') renderCelebrations();
@@ -193,6 +192,28 @@ function renderMain() {
   else if (S.view === 'messages') renderMessages();
   else if (S.view === 'manage') renderManage();
   else renderGuide();
+}
+
+// ---------------------------------------------------------------- signed out: the two ways in
+function renderWays() {
+  el.view.innerHTML = `<div class="ways">
+    <section class="mycard way" aria-labelledby="gc-way-gil">
+      <div><p class="eyebrow">Sign in</p><h2 id="gc-way-gil">Gamma Iota Lambda Brothers</h2></div>
+      <p class="way-do">Sign in to see the directory and keep your own record current.</p>
+      <p class="muted">The first time, use the chapter code, your name, and a PIN you choose. After that, your name and PIN. It is the same sign-in as the content calendar. Ask ${esc(CONTACT)} for the code.</p>
+      <div class="btnrow"><button class="btn primary" data-act="signin">Sign in</button><button class="btn quiet" data-act="view" data-view="guide">How it works</button></div>
+    </section>
+    <section class="mycard way" aria-labelledby="gc-way-guest">
+      <div><p class="eyebrow">No sign-in needed</p><h2 id="gc-way-guest">Visiting Brothers</h2></div>
+      <p class="way-do">Add your information so the chapter knows how to reach you.</p>
+      <p class="muted">For Brothers from another chapter, or not affiliated with one yet. Only the chapter's membership and media teams see what you enter.</p>
+      <figure class="way-qr">
+        <img src="assets/directory/visiting-qr.png" width="128" height="128" alt="QR code that opens the visiting Brothers form on a phone">
+        <figcaption>Scan with your phone's camera to add your info there.</figcaption>
+      </figure>
+      <div class="btnrow"><button class="btn primary" data-act="view" data-view="guest">Add your info</button></div>
+    </section>
+  </div>`;
 }
 
 // ---------------------------------------------------------------- directory
@@ -428,7 +449,9 @@ function renderGuest() {
       ${switchHTML('f-greetings', true, 'Email me on my birthday and my Alpha anniversary', 'A short note from the chapter.')}
     </fieldset>
     <p class="err" id="gc-form-err" role="alert" hidden></p>
-    <div class="formfoot"><span class="muted" style="font-size:12.5px">Already a GIL brother? <button type="button" class="btn link" data-act="signin">Sign in instead</button></span><span class="spacer"></span><button type="submit" class="btn primary">Send to the chapter</button></div>
+    <div class="formfoot"><span class="muted" style="font-size:12.5px">${signedIn()
+      ? 'You are signed in. This form is for visiting Brothers. <button type="button" class="btn link" data-act="view" data-view="directory">Back to the directory</button>'
+      : 'Already a GIL brother? <button type="button" class="btn link" data-act="signin">Sign in instead</button>'}</span><span class="spacer"></span><button type="submit" class="btn primary">Send to the chapter</button></div>
   </form>`;
 }
 
@@ -555,7 +578,7 @@ function renderGuide() {
     <div>
       <h3>For brothers</h3>
       <ol>
-        <li><b>Sign in</b> with the chapter code the first time (your first and last name, and a PIN of 4 to 6 digits), then with your name and PIN. It is the same sign-in as the content calendar: one covers both.</li>
+        <li><b>Sign in</b> with the Sign in button at the top of every page of the site (on a phone, open the menu first). The first time, use the chapter code, your first and last name, and a PIN of 4 to 6 digits. After that, your name and PIN. It is the same sign-in as the content calendar: one covers both.</li>
         <li><b>Claim your record</b> under My record. Pick your name and confirm it with the last four digits of the phone number the chapter has on file. If your number changed, the media team links the record for you.</li>
         <li><b>Keep it current.</b> Email, phones, address, crossing date, birthdate, chapter of initiation, and an emergency contact. Change it any time.</li>
         <li><b>Choose what brothers see.</b> Everyone sees your name, standing, crossing date, and birthday (month and day). Phone, email, and city show only if you share them. Your street address, birth year, and emergency contact are for you and the media team only.</li>
@@ -569,7 +592,7 @@ function renderGuide() {
         <li><b>Manage</b> imports the chapter spreadsheet, downloads the directory as CSV, confirms brothers who added themselves, and links sign-ins to records.</li>
         <li><b>Any record</b> opens from the directory with Edit, where standing, life membership, and notes live too. Remove is there for duplicates.</li>
         <li><b>Messages</b> holds the switches, the sender, and the wording of both emails, a preview, a test to yourself, and the log of what went out. The media team also gets a note each day about tomorrow's celebrations, including brothers with no email on file.</li>
-        <li><b>Visiting brothers.</b> A brother from another chapter adds himself at <b>gil1906.org/directory#guest</b> with no sign-in (put that link or its QR code on the sign-in sheet at meetings). He arrives marked Visiting and Needs review, with his details unshared until confirmed, and the media team gets an email. Visiting brothers get the birthday and anniversary notes too, which keeps the door open for reclamation.</li>
+        <li><b>Visiting Brothers.</b> A Brother from another chapter adds himself with no sign-in. The form is in the site's menu on every page: Sign in, then Visiting Brothers; or Chapter, then Visiting Brothers. Its direct address is <b>gil1906.org/directory#guest</b> (put that link or its QR code on the sign-in sheet at meetings). He arrives marked Visiting and Needs review, with his details unshared until confirmed, and the media team gets an email. Visiting Brothers get the birthday and anniversary notes too, which keeps the door open for reclamation.</li>
         <li><b>Privacy.</b> The database decides what each person can read. Brothers never see street addresses, birth years, emergency contacts, or notes, and nothing is public.</li>
       </ul>
       <h3 class="mt-gap">Standing</h3>
@@ -598,8 +621,15 @@ function drawerHead(eyebrow, title) {
   return `<div class="dhead"><div><p class="eyebrow">${eyebrow}</p><h2 id="gc-drawer-title" tabindex="-1">${esc(title)}</h2></div><button type="button" class="iconbtn" data-act="close" aria-label="Close">${ICON.close}</button></div>`;
 }
 
+const keyFocus = (node) => { try { return node.matches(':focus-visible'); } catch { return false; } };
+
 function openDrawer(type, data, trigger) {
-  S.drawer = { type, data, trigger: trigger || document.activeElement };
+  let from = trigger || document.activeElement;
+  // A link in one of the site menu's dropdowns shows that dropdown while the keyboard's focus is
+  // on it. Focus goes back to one only if the keyboard put it there. After a click it goes to the
+  // view, or closing the drawer with Escape would leave the dropdown hanging open.
+  if (from && from.closest && from.closest('.nav-dropdown') && !keyFocus(from)) from = null;
+  S.drawer = { type, data, trigger: from };
   S.formErr = '';
   el.scrim.hidden = false; el.drawer.hidden = false;
   document.body.classList.add('gc-drawer-open');
@@ -614,7 +644,11 @@ function closeDrawer() {
   el.scrim.hidden = true; el.drawer.hidden = true; el.drawer.innerHTML = '';
   document.body.classList.remove('gc-drawer-open');
   document.body.style.overflow = '';
-  if (t && t.isConnected && typeof t.focus === 'function') t.focus();
+  // Back to what opened it. When there is nothing to go back to, or it cannot take focus (a link
+  // in the phone menu, which has closed), the view takes it instead.
+  const back = t && t !== document.body && t.isConnected && typeof t.focus === 'function';
+  if (back) t.focus();
+  if (!back || document.activeElement !== t) el.view.focus({ preventScroll: true });
 }
 
 function drawDrawer(focus) {
@@ -721,6 +755,7 @@ function signinView() {
       ${body}
       <p class="err" id="gc-form-err" role="alert" hidden></p>
     </div>
+    ${mode === 'staff' ? '' : '<p class="dalt">Visiting from another chapter? <button type="button" class="btn link" data-act="view" data-view="guest">Add your info instead</button></p>'}
     <div class="dfoot">${foot}</div>
   </form>`;
 }
@@ -899,7 +934,7 @@ document.addEventListener('click', async (e) => {
   const act = t.dataset.act;
   try {
     switch (act) {
-      case 'view': S.view = t.dataset.view; location.hash = S.view; closeDrawer(); render(); el.view.focus({ preventScroll: true }); break;
+      case 'view': showView(t.dataset.view); break;
       case 'filter': S.filter = t.dataset.filter; render(); break;
       case 'clear': S.q = ''; S.filter = 'all'; el.q.value = ''; render(); break;
       case 'reload': S.loadError = ''; await refreshIdentity(); await reload(); break;
@@ -950,20 +985,103 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'gc-claim-q') { S.claim.q = e.target.value; renderMe(); return; }
 });
 document.addEventListener('change', (e) => { if (e.target.id === 'gc-import') readImport(e.target.files[0]); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.drawer) closeDrawer(); });
-el.scrim.addEventListener('click', closeDrawer);
-window.addEventListener('hashchange', () => {
-  const v = (location.hash || '').replace('#', '');
-  if (['directory', 'celebrations', 'me', 'messages', 'manage', 'guide', 'guest'].includes(v) && v !== S.view) { S.view = v; render(); }
+document.addEventListener('keydown', (e) => {
+  if (!S.drawer) return;
+  if (e.key === 'Escape') { closeDrawer(); return; }
+  if (e.key !== 'Tab') return;
+  // Tab stays inside the open drawer, so the page behind it cannot be worked by keyboard.
+  const f = [...el.drawer.querySelectorAll('button, input, select, textarea, a[href]')].filter((x) => !x.disabled && x.tabIndex >= 0 && x.offsetParent !== null);
+  if (!f.length) return;
+  const at = document.activeElement;
+  if (e.shiftKey && (at === f[0] || !f.includes(at))) { e.preventDefault(); f[f.length - 1].focus(); }
+  else if (!e.shiftKey && (at === f[f.length - 1] || !el.drawer.contains(at))) { e.preventDefault(); f[0].focus(); }
 });
+el.scrim.addEventListener('click', closeDrawer);
+
+// ---------------------------------------------------------------- views and the address
+// The site's nav is fixed; keep the page below it and the tab bar stuck just under it.
+function watchNav() {
+  const nav = document.getElementById('main-nav');
+  if (!nav) return;
+  const set = () => document.documentElement.style.setProperty('--nav-h', `${Math.ceil(nav.getBoundingClientRect().height)}px`);
+  set();
+  if ('ResizeObserver' in window) new ResizeObserver(set).observe(nav, { box: 'border-box' });
+  else window.addEventListener('resize', set);
+}
+
+const navHeight = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--nav-h')) || 0;
+const tabBar = () => $('#gc-bar');
+
+// If the reader had scrolled past the top of the view, bring it back under the nav and the tab bar.
+function viewToTop() {
+  const sticky = window.matchMedia('(min-width: 901px)').matches;
+  const target = el.layout.getBoundingClientRect().top + window.scrollY - navHeight() - (sticky ? tabBar().offsetHeight : 0);
+  if (window.scrollY > target) window.scrollTo({ top: Math.max(0, target), behavior: 'auto' });
+}
+
+// The visiting-Brother form was asked for by name. On a phone the masthead and the tabs can fill
+// the first screen, so when the form's first field is still below the screen, the tabs come up
+// under the nav and the form starts right below them.
+function formIntoView(smooth) {
+  const first = S.view === 'guest' && $('#f-first_name', el.view);
+  if (!first || first.getBoundingClientRect().bottom <= window.innerHeight) return;
+  const target = tabBar().getBoundingClientRect().top + window.scrollY - navHeight();
+  window.scrollTo({ top: Math.max(0, target), behavior: smooth && !reduceMotion() ? 'smooth' : 'auto' });
+}
+
+// The address carries the view's name, so a reload or a shared link lands on the same view.
+function showView(v) {
+  if (!VIEWS.includes(v)) return;
+  const same = v === S.view;
+  S.view = v;
+  location.hash = v;
+  closeDrawer();
+  // Asked for the view already showing (the form's own button, or the sign-in drawer's way back
+  // to the form): leave it as it is, so nothing typed into it is lost.
+  if (!same) render();
+  el.view.focus({ preventScroll: true });
+  viewToTop();
+  formIntoView(true);
+}
+
+// "#signin" on the address asks for the sign-in drawer. The site's menu links to it from every
+// page; on this page the link is "#signin" alone, so it arrives as a change of hash. It is a
+// request and not a view, so it comes off the address once handled. A link to the hash the
+// address already has does nothing, and this way the same link works a second time.
+function signinFromHash() {
+  const open = S.drawer && S.drawer.type === 'signin';
+  if (signedIn()) {
+    closeDrawer();
+    if (S.view !== 'directory') { S.view = 'directory'; render(); }
+  }
+  try { history.replaceState(null, '', location.pathname + location.search + (S.view === 'directory' ? '' : '#' + S.view)); } catch { /* file:// previews */ }
+  if (signedIn()) { viewToTop(); toast('You are already signed in.'); return; }
+  if (open) return;
+  S.signin.done = '';
+  if (S.account && !S.account.anonymous) S.signin.mode = 'staff';
+  openDrawer('signin', null, null);
+}
+
+// "#guest" and the other views, from the site's menu, the back button, or a typed address.
+let booted = false;
+function fromHash() {
+  const v = (location.hash || '').replace('#', '');
+  if (v === 'signin') { signinFromHash(); return; }
+  if (VIEWS.includes(v) && v !== S.view) { S.view = v; closeDrawer(); render(); viewToTop(); formIntoView(true); }
+}
+// Until the page knows who is signed in, a request waits: the boot code reads the address at its end.
+window.addEventListener('hashchange', () => { if (booted) fromHash(); });
 
 // ---------------------------------------------------------------- boot
 (async () => {
   try {
+    watchNav();
     await api.init();
     await refreshIdentity();
     await reload();
-    if (wantsSignin && !signedIn()) openDrawer('signin', null, null);
+    booted = true;
+    fromHash();
+    formIntoView(false);
     if (!reduceMotion()) document.body.classList.add('gc-ready');
   } catch (e) {
     S.loadError = e.message;

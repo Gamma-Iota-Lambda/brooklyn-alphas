@@ -62,7 +62,6 @@ const now = new Date();
 const narrow = () => window.matchMedia('(max-width: 760px)').matches;
 const VIEWS = ['calendar', 'agenda', 'requests', 'results', 'guide'];
 const hashView = (location.hash || '').replace('#', '');
-const wantsSignin = hashView === 'signin'; // the home page's Sign in button links to calendar.html#signin
 // Connecting Instagram or Threads comes back as calendar.html?connected=instagram#results, or with
 // ?connect_error=... when it didn't work.
 const backFromConnect = (() => {
@@ -2079,6 +2078,16 @@ async function quietRefresh(force) {
   }
 }
 
+// "#signin" on the address asks for the sign-in drawer: the Sign in menu on every page links to
+// calendar.html#signin, and on this page the link is "#signin" alone, so it arrives as a change of
+// hash. It comes off the address once handled. A link to the hash the address already has does
+// nothing, and this way the same link works a second time.
+function signinFromHash() {
+  try { history.replaceState(null, '', location.pathname + location.search); } catch { /* file:// previews */ }
+  if (S.role !== 'visitor') toast('You are already signed in.');
+  else if (!S.drawer || S.drawer.type !== 'signin') openDrawer('signin', null, null);
+}
+
 async function boot() {
   buildFilters();
   watchNav();
@@ -2095,10 +2104,8 @@ async function boot() {
   }
   if (S.role === 'visitor' && store.get('was-member', false)) noticeSignedOut();
   render();
-  if (wantsSignin) {
-    try { history.replaceState(null, '', location.pathname + location.search); } catch { /* file:// previews */ }
-    if (S.role === 'visitor') openDrawer('signin', null, null);
-  }
+  if (location.hash === '#signin') signinFromHash();
+  window.addEventListener('hashchange', () => { if (location.hash === '#signin') signinFromHash(); });
   if (backFromConnect) {
     try { history.replaceState(null, '', location.pathname + '#results'); } catch { /* file:// previews */ }
     if (isStaff()) {

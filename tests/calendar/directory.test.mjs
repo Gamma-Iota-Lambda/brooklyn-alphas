@@ -1,8 +1,10 @@
 // Brother directory database tests: access rules, claiming and editing records, the media team's
-// tools, and the morning greetings run, on real Postgres (PGlite).
+// tools, and the morning greetings run, on real Postgres (PGlite). At the end, a few checks of the
+// page's own files: the ways in for a signed-out visitor.
 //   node --test "tests/calendar/directory.test.mjs"
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createDb } from './harness.mjs';
 
 const NOW = '2026-10-30T13:00:00Z';
@@ -319,4 +321,81 @@ test('a visiting brother adds himself from the public form, with no chapter code
   const other = await h.createUser({ anon: true });
   for (const n of ['One', 'Two', 'Three']) await h.rpc(other, 'dir_guest_submit', { p: form({ last_name: n, email: `${n}@example.org` }) });
   await assert.rejects(() => h.rpc(other, 'dir_guest_submit', { p: form({ last_name: 'Four', email: 'four@example.org' }) }), /enough for today/);
+});
+
+// ------------------------------------------------------------------ the page's own files
+// The page runs in a browser, so these only read the files: the tab in directory.html, and what
+// assets/directory/app.js draws and listens for. directory-demo-smoke.mjs clicks through the same
+// things in a real browser.
+const siteFile = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+
+test('the page has a Visiting Brothers tab, kept hidden until the page shows it to a visitor', () => {
+  const html = siteFile('directory.html');
+  const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
+  const tabs = [...main.matchAll(/<button class="tab" role="tab" data-act="view" data-view="([a-z]+)" aria-controls="gc-view"( hidden)?>([^<]+)/g)]
+    .map((m) => [m[1], m[3].trim(), !!m[2]]);
+  assert.deepEqual(tabs.map((t) => t[0]), ['directory', 'celebrations', 'me', 'messages', 'manage', 'guest', 'guide']);
+  assert.deepEqual(tabs.find((t) => t[0] === 'guest'), ['guest', 'Visiting Brothers', true]);
+
+  const app = siteFile('assets/directory/app.js');
+  assert.match(app, /if \(v === 'guest'\) t\.hidden = signedIn\(\) && S\.view !== 'guest';/, 'shown to visitors, and to a signed-in Brother only while he is on the form');
+});
+
+test('signed out, the page offers two ways in, and the sign-in drawer and the form point at each other', () => {
+  const app = siteFile('assets/directory/app.js');
+  const ways = app.slice(app.indexOf('function renderWays()'), app.indexOf('// ---------------------------------------------------------------- directory'));
+  assert.ok(ways.length > 200, 'the two cards');
+  const cards = [...ways.matchAll(/<section class="mycard way"[^>]*>([\s\S]*?)<\/section>/g)].map((m) => m[1]);
+  assert.equal(cards.length, 2);
+  assert.match(cards[0], /<h2 id="gc-way-gil">Gamma Iota Lambda Brothers<\/h2>/);
+  assert.match(cards[0], /<button class="btn primary" data-act="signin">Sign in<\/button>/);
+  assert.match(cards[0], /data-act="view" data-view="guide">How it works<\/button>/, 'How it works stays in reach');
+  assert.match(cards[0], /\$\{esc\(CONTACT\)\}/, 'who to ask for the chapter code');
+  assert.match(cards[1], /<h2 id="gc-way-guest">Visiting Brothers<\/h2>/);
+  assert.match(cards[1], /<button class="btn primary" data-act="view" data-view="guest">Add your info<\/button>/);
+  assert.match(cards[1], /No sign-in needed/);
+
+  assert.match(app, /<button class="btn primary" data-act="signin">Sign in<\/button><button class="btn" data-act="view" data-view="guest">Visiting Brother\? Add your info<\/button>/, 'the two buttons under the page title');
+  assert.match(app, /Visiting from another chapter\? <button type="button" class="btn link" data-act="view" data-view="guest">Add your info instead<\/button>/, 'the sign-in drawer leads to the form');
+  assert.match(app, /Already a GIL brother\? <button type="button" class="btn link" data-act="signin">Sign in instead<\/button>/, 'the form leads to the sign-in drawer');
+  assert.match(app, /Sign in, then Visiting Brothers; or Chapter, then Visiting Brothers/, 'How it works says where the form is in the menu');
+});
+
+test('the Visiting Brothers card carries the QR code for the form', () => {
+  const app = siteFile('assets/directory/app.js');
+  const ways = app.slice(app.indexOf('function renderWays()'), app.indexOf('// ---------------------------------------------------------------- directory'));
+  const guest = [...ways.matchAll(/<section class="mycard way"[^>]*>([\s\S]*?)<\/section>/g)].map((m) => m[1])[1];
+  assert.match(guest, /<figure class="way-qr">\s*<img src="assets\/directory\/visiting-qr\.png" width="128" height="128" alt="QR code that opens the visiting Brothers form on a phone">/);
+  assert.match(guest, /<figcaption>Scan with your phone's camera to add your info there\.<\/figcaption>/);
+  assert.ok(guest.indexOf('way-qr') < guest.indexOf('data-view="guest"'), 'the code sits above the button');
+  // The picture itself: a square PNG, big enough to scan off a screen. It encodes
+  // https://www.gil1906.org/directory.html#guest, so it has to be remade if that address changes.
+  const png = readFileSync(new URL('../../assets/directory/visiting-qr.png', import.meta.url));
+  assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+  assert.equal(png.readUInt32BE(16), png.readUInt32BE(20), 'square');
+  assert.ok(png.readUInt32BE(16) >= 400, 'at least 400px across');
+  assert.match(siteFile('assets/directory/directory.css'), /\.gc \.way-qr img \{[^}]*background: #fff/, 'on white, so cameras can read it');
+});
+
+test('"#signin" and "#guest" from the site menu: both pages act on a change of hash, and "#signin" comes off the address', () => {
+  const dir = siteFile('assets/directory/app.js');
+  const cal = siteFile('assets/calendar/app.js');
+  // The menu's links to the page they are on are the "#..." part alone, so nothing loads again:
+  // the page has to act on the change of hash. A link to the hash the address already has does
+  // nothing, so "#signin" is taken off once handled and the same link works again.
+  for (const [name, app] of [['directory', dir], ['calendar', cal]]) {
+    assert.match(app, /window\.addEventListener\('hashchange'/, `${name}: listens for a change of hash`);
+    const fn = app.slice(app.indexOf('function signinFromHash()'));
+    const body = fn.slice(0, fn.indexOf('\n}\n'));
+    assert.ok(body.length > 100, `${name}: handles "#signin"`);
+    assert.match(body, /history\.replaceState\(null, '', location\.pathname \+ location\.search/, `${name}: takes "#signin" off the address`);
+    assert.match(body, /openDrawer\('signin', null, null\)/, `${name}: opens the sign-in drawer`);
+    assert.match(body, /toast\('You are already signed in\.'\)/, `${name}: says so to someone who is signed in`);
+    // Every page fades out before following a link to another address, and a link back to the same
+    // page with only a new "#..." never loads again. So neither page writes such a link.
+    assert.doesNotMatch(app, new RegExp(`href="${name}\\.html#`), `${name}: no link to its own page with a "#..." on the end`);
+  }
+  assert.match(dir, /if \(v === 'signin'\) \{ signinFromHash\(\); return; \}/, 'directory: "#signin" is a request, not a view');
+  assert.match(dir, /if \(VIEWS\.includes\(v\) && v !== S\.view\) \{ S\.view = v; closeDrawer\(\);/, 'directory: "#guest" switches the view and closes an open drawer');
+  assert.match(cal, /if \(location\.hash === '#signin'\) signinFromHash\(\);/, 'calendar: on arrival');
 });

@@ -218,6 +218,15 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.locator('.demo .seg', { hasText: 'Visitor' }).click();
   await page.waitForSelector('.empty h2:has-text("Sign in to see the calendar")');
   await shot(page, 'flow-visitor-private');
+  // The Sign in menu on every page links to calendar.html#signin. On this page the link is
+  // "#signin" alone, so it arrives as a change of hash, and it has to work twice in a row.
+  for (const time of ['the first time', 'the second time']) {
+    await page.evaluate(() => { location.hash = 'signin'; });
+    await drawer(page).locator('#gc-form').waitFor();
+    assert.equal(await page.evaluate(() => location.hash), '', `"#signin" comes off the address, ${time}`);
+    await page.keyboard.press('Escape');
+    await drawer(page).waitFor({ state: 'hidden' });
+  }
   await page.locator('#gc-view').getByRole('button', { name: 'Sign in' }).click();
   await page.locator('.modes .seg', { hasText: 'First time here' }).click();
   await shot(page, 'flow-signin');

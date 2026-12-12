@@ -6,7 +6,7 @@
 // chair; he sends a request with a photo and a PDF attached, answers a question by swapping a file,
 // and sees it approved. The media team opens his files. He signs in on a laptop, which signs out
 // the phone. The media team resets his PIN, makes him a viewer again, and finally removes him.
-// The home page's Sign in button opens the sign-in panel. Last, the media team connects Instagram
+// The home page's Sign in menu opens the calendar's sign-in panel. Last, the media team connects Instagram
 // and Threads through the real Edge Function (with Meta simulated), matches a post by hand, refreshes,
 // and disconnects.
 //
@@ -95,9 +95,11 @@ assert.equal(await visitor.page.locator('#gc-actions a[href="directory.html"]').
 assert.equal(await visitor.page.locator('#main-nav .nav-dropdown-menu a[href="directory.html"]').count(), 1, 'the site menu carries it for everyone');
 assert.equal(visitorReads.length, 0, 'the page does not even ask for posts');
 
-step('the home page has a Sign in button that opens the sign-in panel');
+step('the home page has a Sign in menu whose Content Calendar item opens the sign-in panel');
 const home = await open('home', DESKTOP, '/index.html');
-await home.page.locator('#main-nav a.nav-signin').click();
+assert.equal(await home.page.locator('#main-nav a.nav-signin').getAttribute('href'), 'directory.html#signin', 'the button itself opens the Brother Directory sign-in');
+await home.page.locator('#main-nav .nav-account').hover();
+await home.page.locator('#main-nav .nav-account-menu a[href="calendar.html#signin"]').click();
 await home.page.waitForURL(/calendar\.html/);
 await ready(home.page);
 await home.page.waitForSelector('#gc-drawer:not([hidden]) .modes');

@@ -23,7 +23,7 @@ This is the official website for Gamma Iota Lambda Chapter of Alpha Phi Alpha Fr
 ├── recommended-readings.html   # Curated reading list
 ├── scholarship.html            # Judge Myles A. Paige Scholarship
 ├── press.html                  # Press kit for journalists: facts, media contact, and downloads
-├── calendar.html               # Content calendar for the media team and brothers (behind the home page's Sign in button)
+├── calendar.html               # Content calendar for the media team and brothers (under Sign in in every page's menu bar)
 ├── 404.html                    # Custom not-found page
 ├── style.css                   # All shared styles (single stylesheet)
 ├── sitemap.xml                 # XML sitemap for Google indexing
@@ -73,6 +73,15 @@ All content is written directly in the HTML files. There is no CMS. Open the rel
 ### Shared styles
 All visual styling lives in `style.css`. Page-specific styles are written in `<style>` blocks inside each HTML file's `<head>`. If a style change should affect every page (nav, footer, buttons, typography), edit `style.css`. If it's specific to one page, edit that page's `<style>` block.
 
+### Sign in, in the menu bar
+
+Every page has a **Sign in** button in the bar at the top, between the social icons and RSVP Meeting. The button opens the Brother Directory's sign-in (`directory.html#signin`), and the menu under it lists Brother Directory, Content Calendar (`calendar.html#signin`) and Visiting Brothers: Add Your Info (`directory.html#guest`). One sign-in covers the directory and the calendar.
+
+- **On phones and tablets:** the bar keeps Sign in down to 901 pixels wide. The phone menu, which takes over from the links at 1100 pixels and under, has it at its foot: a Sign in button beside RSVP Meeting, with two smaller links under them, "Visiting Brother? Add your info" and "Content calendar". The Chapter menu also lists Visiting Brothers, in the bar and in the phone menu.
+- **A link to the page it is on:** on `directory.html` and `calendar.html`, a link back to the same page is written as the `#...` part alone (`#signin`, `#guest`). Every page fades out before following a link, and a link to the same page with only a new `#...` never loads again, so the page would stay blank.
+- **Where it is:** the `nav-account` block in each page's `main-nav`, and `mobile-menu-actions` and `mobile-menu-more` in each page's phone menu. Their look is in the `NAV`, `NAV DROPDOWN` and `MOBILE NAV` parts of `style.css`, and the widths at which the bar gives parts up are listed at the top of its `RESPONSIVE` part.
+- **Test:** `tests/calendar/site-nav.test.mjs` checks the button, its three links and the phone menu's links on every page.
+
 ### The Founders' Day banner
 
 The home page (`index.html`) carries a gold banner for Founders' Day 2026, 120 years since Alpha Phi Alpha was founded on December 4, 1906. It names the seven Jewels and links to the fraternity's history and the chapter's.
@@ -93,6 +102,17 @@ On the same days as the banner, the home page opens a pop-up wishing the Brother
 - **Where it is:** the `founders-pop` dialog right after the banner's script in `index.html`, with its own script under it. Its look is the `fd-pop` rules at the end of the `FOUNDERS' DAY BANNER` part of `style.css`. The portraits are the files in `assets/jewels/` that the fraternity history page uses. They are fetched only when the pop-up is about to open.
 - **Next year:** change the count of years in its heading and in its sentence, and the name it is remembered under (so it opens again for browsers that closed this year's). The test checks that its count matches the banner's.
 - **To remove it for good:** delete the dialog, its script, the `fd-pop` rules, and its tests at the end of `tests/calendar/founders-day.test.mjs`.
+
+### The For Brothers block
+
+The home page (`index.html`) has a black band right under Chapter Meetings that shows Brothers the two ways in. It holds two cards, side by side on screens 800 pixels wide or more and one above the other on smaller ones.
+
+- **Gamma Iota Lambda Brothers:** what the Brother Directory is for and how to sign in, a **Sign in** button to `directory.html#signin`, and a smaller **Content calendar** link to `calendar.html#signin`.
+- **Visiting Brothers:** a Brother from another chapter, or not affiliated with one yet, adds his details with no sign-in. Its **Add your info** button goes to `directory.html#guest`.
+- **Where it is:** the `brothers` section between the `meeting` and `history` sections of `index.html`. Its look is the `FOR BROTHERS (HOME PAGE)` part of `style.css`, and every class of its own starts with `brothers-`. It is left out of the menus on purpose: the Sign in menu carries the same three links.
+- **Wording:** edit the text in the section. Keep the sentence on how to sign in the same as the directory's own ("Sign in with the chapter code the first time, then with your name and PIN").
+- **If one of the three addresses changes:** change it here, and in the Sign in menu and the phone menu on every page.
+- **Test:** `tests/calendar/home-brothers.test.mjs` checks that the band comes right after Chapter Meetings, that both cards are there, where its three links go, and that its text has no em dash.
 
 ### The Seven Jewels banner
 
@@ -247,7 +267,7 @@ Each year, update `scholarship.html`:
 
 `calendar.html` is the media team's content calendar for the fraternal year: holidays, Divine Nine Founders' Days, national program posts, notable Alpha men, monthly series, and chapter events, with a way for committee chairs to request posts. Bro. Eugene Aiken, Associate Editor of the Sphinx, runs it for the media team.
 
-- **Address:** www.gil1906.org/calendar. The **Sign in** button in the home page's top menu and phone menu opens it at the sign-in panel. It isn't in the sitemap, and it asks search engines not to index it.
+- **Address:** www.gil1906.org/calendar. The **Sign in** menu in the bar at the top of every page lists it as Content Calendar, the phone menu has a Content calendar link under its buttons, and the home page's For Brothers block links to it too. All three open it at the sign-in panel. It isn't in the sitemap, and it asks search engines not to index it.
 - **Who sees what:** visitors see only a sign-in prompt. Brothers sign in with the chapter code, their name, and a PIN, and view every post. Committee chairs are brothers the media team marks as chairs in Manage access; they also send and follow requests. The media team signs in with an email and password and edits everything.
 - **Requests:** only committee chairs send them, at least three weeks ahead. They attach photos, videos, or PDFs in the form (up to 10 files, 50 MB each) or share a Google Drive link. Each new request emails the media team through Resend. The media team asks questions, declines, or adds them to the calendar, and the chair follows the status on the same page. It's built to take over from the Google Form the chapter has used for content requests.
 - **Platforms:** Instagram, Threads, X, gil1906.org, Substack, and WhatsApp. Facebook is off while the chapter has no access to it.
@@ -265,7 +285,7 @@ Each year, update `scholarship.html`:
 - `assets/calendar/data.js` lists the categories, programs, formats, platforms, statuses, committees, and upload limits. The database checks the same keys, so change both together. A comment above the platforms says how to bring Facebook back.
 - `assets/calendar/calendar.css` gives the calendar the look of the original version the media team approved: a light palette with old gold, Cormorant Garamond for headings, and Outfit for everything else. The site's nav and footer keep their own look. It loads after `style.css`, styles only elements inside `.gc`, and turns off the site's page-in animation on this page so the side panel stays fixed to the screen.
 - `assets/calendar/vendor/supabase.js` is the Supabase client (supabase-js 2.117.2), kept in the repository so the page needs no build step.
-- `index.html` carries the Sign in button: `nav-signin` in the top menu and `mobile-signin` in the phone menu, both linking to `calendar.html#signin`. To make room, the `#main-nav.has-signin` rules in `style.css` hide the home page's social icons in the top menu below 1600px wide and tighten the link spacing on smaller laptops. The icons stay in the phone menu and the Contact section.
+- Every page carries the Sign in button: `nav-signin` in the top menu and `mobile-signin` in the phone menu, both linking to `directory.html#signin`. The calendar is the Content Calendar item in the menu under the button and the Content calendar link at the foot of the phone menu, both linking to `calendar.html#signin` (on `calendar.html` itself they are written `#signin`). See Sign in, in the menu bar, under Making Updates. The social icons leave the top menu below 1340px wide on every page and stay in the phone menu.
 
 **Tests:** see the Tests section of [`supabase/README.md`](supabase/README.md). Run them after any change to the calendar.
 

@@ -23,12 +23,17 @@ async function open(viewport, hash = '') {
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.route(/fonts\.googleapis\.com|fonts\.gstatic\.com|googletagmanager\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
   await page.goto(`${BASE}/directory.html${hash}`, { waitUntil: 'networkidle' });
-  await page.waitForSelector('#gc-view .dirbar, #gc-view .empty, #gc-view .mycard');
+  await page.waitForSelector('#gc-view .dirbar, #gc-view .empty, #gc-view .mycard, #gc-view .ways');
   return { ctx, page };
 }
 const toastText = async (page) => { await page.waitForSelector('#gc-toast:not([hidden])'); return page.textContent('#gc-toast'); };
 const drawer = (page) => page.locator('#gc-drawer');
 const role = async (page, r) => { await page.click(`[data-act="demo-role"][data-role="${r}"]`); await page.waitForTimeout(150); };
+// What the site menu's "#signin" and "#guest" links do on this page: change the hash and nothing else.
+const goHash = (page, hash) => page.evaluate((h) => { location.hash = h; }, hash);
+const hashNow = (page) => page.evaluate(() => location.hash);
+const tabsShown = (page) => page.locator('#gc-tabs .tab:visible').allInnerTexts();
+const guestForm = '#gc-view #gc-form[data-kind="guest"]';
 
 // ------------------------------------------------------------------ desktop, media team
 {
@@ -134,15 +139,89 @@ const role = async (page, r) => { await page.click(`[data-act="demo-role"][data-
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act="export"]')]);
   assert.match(dl.suggestedFilename(), /^gil-directory-\d{4}-\d{2}-\d{2}\.csv$/);
 
-  step('visitor: a sign-in prompt and nothing else, plus the visiting-brother form');
+  step('visitor: two cards, one to sign in and one for visiting Brothers, and nothing of the directory');
   await role(page, 'visitor');
-  await page.waitForSelector('#gc-view .empty');
-  assert.match(await page.textContent('#gc-view'), /Sign in to see the directory/);
+  await page.waitForSelector('#gc-view .ways');
+  assert.deepEqual(await page.locator('#gc-view .way h2').allInnerTexts(), ['Gamma Iota Lambda Brothers', 'Visiting Brothers']);
+  const [gil, visiting] = [page.locator('#gc-view .way').nth(0), page.locator('#gc-view .way').nth(1)];
+  assert.match(await gil.innerText(), /chapter code, your name, and a PIN you choose/);
+  assert.match(await gil.innerText(), /same sign-in as the content calendar/);
+  assert.match(await gil.innerText(), /Ask Bro\. Eugene Aiken, Associate Editor of the Sphinx for the code/);
+  assert.deepEqual(await gil.locator('.btn').allInnerTexts(), ['Sign in', 'How it works']);
+  assert.match(await visiting.innerText(), /from another chapter, or not affiliated with one yet/);
+  assert.match(await visiting.innerText(), /No sign-in needed/i);
+  assert.deepEqual(await visiting.locator('.btn').allInnerTexts(), ['Add your info']);
+  const [left, right] = await page.locator('#gc-view .way').evaluateAll((cards) => cards.map((c) => c.getBoundingClientRect().toJSON()));
+  assert.ok(right.left >= left.right && Math.abs(left.top - right.top) < 1 && Math.abs(left.height - right.height) < 1, 'side by side, the same height');
+  assert.deepEqual(await page.locator('#gc-actions .btn').allInnerTexts(), ['Sign in', 'Visiting Brother? Add your info']);
+  assert.deepEqual(await tabsShown(page), ['Directory', 'Visiting Brothers', 'How it works']);
+  assert.equal(await page.locator('.tab[aria-selected="true"]').innerText(), 'Directory');
   assert.equal(await page.locator('.bro').count(), 0);
   assert.equal(await page.locator('#gc-actions a[href="calendar.html"]').count(), 0, 'the link to the calendar waits for a sign-in');
   await shot(page, 'desktop-visitor');
-  await page.click('#gc-view [data-act="view"][data-view="guest"]');
-  await page.waitForSelector('#gc-form[data-kind="guest"]');
+
+  step('visitor: Sign in on the first card opens the drawer, and its line for visiting Brothers opens the form');
+  await gil.locator('[data-act="signin"]').click();
+  await drawer(page).locator('#gc-form').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('#gc-drawer').contains(document.activeElement)), true, 'focus moves into the drawer');
+  assert.equal((await drawer(page).locator('.dalt').innerText()).replace(/\s+/g, ' '), 'Visiting from another chapter? Add your info instead');
+  await shot(page, 'desktop-signin');
+  await page.keyboard.press('Escape');
+  assert.equal(await drawer(page).isHidden(), true);
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('#gc-view .way [data-act="signin"]')), true, 'focus goes back to the button that opened it');
+  await gil.locator('[data-act="signin"]').click();
+  await drawer(page).locator('.dalt button').click();
+  await page.waitForSelector(guestForm);
+  assert.equal(await drawer(page).isHidden(), true);
+  assert.equal(await hashNow(page), '#guest');
+  assert.equal(await page.locator('.tab[aria-selected="true"]').innerText(), 'Visiting Brothers');
+
+  step('visitor: "#signin" from the site menu opens the sign-in drawer and comes off the address, twice in a row');
+  await page.click('.tab[data-view="directory"]');
+  await page.waitForSelector('#gc-view .ways');
+  for (const time of ['the first time', 'the second time']) {
+    await goHash(page, 'signin');
+    await drawer(page).locator('#gc-form').waitFor();
+    assert.equal(await hashNow(page), '', `no "#signin" left on the address, ${time}`);
+    await page.keyboard.press('Escape');
+    assert.equal(await drawer(page).isHidden(), true);
+  }
+  // The menu's own link: the page must not fade out, which every link to another page does.
+  for (const time of ['the first time', 'the second time']) {
+    await page.click('#main-nav a.nav-signin');
+    await drawer(page).locator('#gc-form').waitFor();
+    assert.equal(await page.evaluate(() => document.body.classList.contains('page-out')), false, `the page stays, ${time}`);
+    assert.equal(await hashNow(page), '');
+    await drawer(page).getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await drawer(page).isHidden(), true);
+    await page.mouse.move(700, 700);
+  }
+
+  step('visitor: "#guest" from the site menu shows the form, with the sign-in drawer open and after another tab');
+  await page.click('#gc-actions [data-act="signin"]');
+  await drawer(page).locator('#gc-form').waitFor();
+  await goHash(page, 'guest');
+  await page.waitForSelector(guestForm);
+  assert.equal(await drawer(page).isHidden(), true, 'the drawer closes');
+  await page.fill('#f-first_name', 'Kofi');
+  await page.click('#gc-view [data-act="signin"]');
+  await drawer(page).locator('.dalt button').click();
+  assert.equal(await page.inputValue('#f-first_name'), 'Kofi', 'coming back from the drawer keeps what was typed');
+  assert.equal(await hashNow(page), '#guest');
+  await page.click('.tab[data-view="guide"]');
+  await page.waitForSelector('.guide');
+  assert.match(await page.textContent('.guide'), /Sign in button at the top of every page/);
+  assert.match(await page.textContent('.guide'), /Sign in, then Visiting Brothers; or Chapter, then Visiting Brothers/);
+  assert.match(await page.textContent('.guide'), /gil1906\.org\/directory#guest/);
+  await goHash(page, 'guest');
+  await page.waitForSelector(guestForm);
+
+  step('visitor: Add your info on the second card opens the visiting-brother form');
+  await page.click('.tab[data-view="directory"]');
+  await page.waitForSelector('#gc-view .ways');
+  await page.click('#gc-view .way [data-act="view"][data-view="guest"]');
+  await page.waitForSelector(guestForm);
+  assert.match(await page.textContent('#gc-form .formfoot'), /Already a GIL brother\? Sign in instead/);
   await page.fill('#f-first_name', 'Kofi');
   await page.fill('#f-last_name', 'Mensah');
   await page.click('#gc-form button[type="submit"]');
@@ -219,6 +298,47 @@ const role = async (page, r) => { await page.click(`[data-act="demo-role"][data-
   await drawer(page).locator('[data-act="view"][data-view="me"]').waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await drawer(page).isHidden(), true);
+
+  step('signed in: "#signin" says so and shows the directory; "#guest" still opens the form, with a way back');
+  await page.click('.tab[data-view="me"]');
+  await page.waitForSelector('#gc-form[data-kind="me"]');
+  await goHash(page, 'signin');
+  await page.waitForFunction(() => !document.querySelector('#gc-toast').hidden && /already signed in/.test(document.querySelector('#gc-toast').textContent));
+  await page.waitForSelector('.bro');
+  assert.equal(await drawer(page).isHidden(), true, 'no sign-in drawer for a Brother who is signed in');
+  assert.equal(await hashNow(page), '');
+  assert.equal(await page.locator('.tab[data-view="guest"]').isHidden(), true, 'no Visiting Brothers tab once signed in');
+  await goHash(page, 'guest');
+  await page.waitForSelector(guestForm);
+  assert.equal(await page.locator('.tab[data-view="guest"]').getAttribute('aria-selected'), 'true', 'the tab shows while he is on the form');
+  assert.match(await page.textContent('#gc-form .formfoot'), /You are signed in\. This form is for visiting Brothers\./);
+  assert.doesNotMatch(await page.textContent('#gc-form .formfoot'), /Sign in instead/);
+  await page.click('#gc-form .formfoot [data-act="view"][data-view="directory"]');
+  await page.waitForSelector('.bro');
+  assert.equal(await page.locator('.tab[data-view="guest"]').isHidden(), true);
+
+  step('phone, visitor: the two cards stack, and Sign in in the phone menu opens the drawer');
+  await role(page, 'visitor');
+  await page.waitForSelector('#gc-view .ways');
+  const [first, second] = await page.locator('#gc-view .way').evaluateAll((cards) => cards.map((c) => c.getBoundingClientRect().toJSON()));
+  assert.ok(second.top >= first.bottom && Math.abs(first.left - second.left) < 1, 'one above the other');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, 'no sideways scroll');
+  await shot(page, 'phone-visitor', { fullPage: true });
+  await page.click('#hamburger');
+  await page.click('#mobile-menu a.mobile-signin');
+  await drawer(page).locator('#gc-form').waitFor();
+  assert.equal(await page.locator('#mobile-menu.open').count(), 0, 'the phone menu closes');
+  assert.equal(await hashNow(page), '');
+  await shot(page, 'phone-signin');
+  await drawer(page).locator('.dalt button').click();
+  await page.waitForSelector(guestForm);
+  // On a phone the masthead and the tabs fill most of the first screen, so the page brings the
+  // form up: its heading ends in the top half of the screen, below the site's menu.
+  await page.waitForFunction(() => {
+    const top = document.querySelector('#gc-form h2').getBoundingClientRect().top;
+    return top > document.querySelector('#main-nav').getBoundingClientRect().bottom && top < window.innerHeight / 2;
+  }, null, { timeout: 5000 });
+  await shot(page, 'phone-guest');
   await ctx.close();
 }
 
