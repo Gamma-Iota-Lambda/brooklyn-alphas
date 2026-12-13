@@ -7,7 +7,7 @@
 // (api-live.js); without them it runs the demo (api-demo.js), which keeps everything in this browser.
 import {
   LEAD_DAYS, CONTACT, CATS, PROGRAMS, FORMATS, PLATFORMS, STATUSES, REQ_STATUS, COMMITTEES, MILESTONES, FILES, COVERAGE,
-  CAT, PROG, FMT, PLAT, STAT, COV, CAT_ORDER
+  CAT, PROG, FMT, PLAT, STAT, COV, CAT_ORDER, oneLine, eventDateOk
 } from './data.js';
 import { LiveApi } from './api-live.js';
 import { DemoApi } from './api-demo.js';
@@ -200,10 +200,11 @@ const assignedTo = (kind, id) => S.assignBy.get(`${kind}:${id}`) || [];
 const isMyAssignment = (a) => (!!a.memberId && !!S.me && a.memberId === S.me.member_id) || (!!a.staffId && !!S.account && a.staffId === S.account.id);
 const myAssignments = () => S.assignments.filter(isMyAssignment);
 const assignedToMe = (kind, id) => assignedTo(kind, id).some(isMyAssignment);
-// An event's coverage: 'needs' while it asked and no one has it, 'covered' once someone does.
-const coverState = (e) => (assignedTo('event', e.id).length ? 'covered' : e.coverage ? 'needs' : '');
+// An event's coverage: 'covered' once someone has it, and 'needs' while it is still to come, asked,
+// and no one does. An event that is over and went uncovered no longer asks for anything.
+const coverState = (e) => (assignedTo('event', e.id).length ? 'covered' : e.coverage && e.date >= todayISO() ? 'needs' : '');
 // The Needs coverage list: events still to come that asked and have no one yet.
-const needsCover = (e) => coverState(e) === 'needs' && e.date >= todayISO();
+const needsCover = (e) => coverState(e) === 'needs';
 const kindsText = (keys) => { const l = keys.filter((k) => COV[k]).map((k) => COV[k].label); return l.length > 1 ? `${l[0]} and ${l.slice(1).join(' and ').toLowerCase()}` : l[0] || ''; };
 const timeRange = (e) => (e.startTime ? `${fmtTime(e.startTime)}${e.endTime ? ` to ${fmtTime(e.endTime)}` : ''}` : '');
 
@@ -272,6 +273,16 @@ function visibleEvents() {
 function visibleItems() {
   return [...visibleEvents().map((x) => ({ kind: 'event', date: x.date, x })), ...visiblePosts().map((x) => ({ kind: 'post', date: x.date, x }))]
     .sort((a, b) => a.date.localeCompare(b.date));
+}
+// The three chips a day shows on the month grid. Events sort ahead of posts, so on a crowded day
+// the last place goes to the other kind when there is one: neither hides behind "+2 more".
+function dayChips(list) {
+  const shown = list.slice(0, 3);
+  if (list.length > 3 && shown.every((it) => it.kind === shown[0].kind)) {
+    const other = list.find((it) => it.kind !== shown[0].kind);
+    if (other) shown[2] = other;
+  }
+  return shown;
 }
 const countItems = (list) => countText(list.filter((it) => it.kind === 'post').length, list.filter((it) => it.kind === 'event').length);
 const filtersActive = () => working() || S.f.cats.size !== CATS.length || (eventsOn() && !S.f.events) || S.f.program || S.f.status || S.f.q.trim();
@@ -409,6 +420,12 @@ function renderShell() {
   el.badge.setAttribute('aria-label', badge ? (isStaff() ? `${badge} new` : `${badge} need your answer`) : '');
 
   const showFilters = (S.view === 'calendar' || S.view === 'agenda') && signedIn() && !S.bootError;
+  // The search box and the filter group name events only while the page has them.
+  const searchWords = eventsOn() ? 'Search posts and events' : 'Search posts';
+  el.q.placeholder = searchWords;
+  const searchLabel = el.search.querySelector('label');
+  if (searchLabel) searchLabel.textContent = searchWords;
+  el.cats.setAttribute('aria-label', eventsOn() ? 'Show categories and events' : 'Show categories');
   el.filters.hidden = !showFilters;
   el.search.hidden = !showFilters;
   el.layout.classList.toggle('solo', !showFilters);
@@ -486,7 +503,7 @@ function renderCalendar() {
     const ds = iso(d), list = byDate.get(ds) || [];
     const cls = ['cell', d.getMonth() !== m && 'out', ds === today && 'today', ds === S.sel && 'sel', i >= total - 7 && 'lastrow'].filter(Boolean).join(' ');
     const label = `${fmt(ds, { weekday: 'long', month: 'long', day: 'numeric' })}${list.length ? `, ${countItems(list)}` : ''}`;
-    const chips = list.slice(0, 3).map(chipHTML).join('') +
+    const chips = dayChips(list).map(chipHTML).join('') +
       (list.length > 3 ? `<button class="more" data-act="day" data-date="${ds}">+${list.length - 3} more</button>` : '');
     const pips = list.slice(0, 6).map(pipHTML).join('');
     cells += `<div class="${cls}">
@@ -1203,7 +1220,7 @@ function fieldHTML(id, label, control, hint = '', required = false) {
 const inputHTML = (id, type, value, attrs = '') => `<input id="${id}" name="${id}" type="${type}" value="${esc(value || '')}" ${attrs}>`;
 const areaHTML = (id, value, attrs = '') => `<textarea id="${id}" name="${id}" ${attrs}>${esc(value || '')}</textarea>`;
 const selectHTML = (id, opts, value, attrs = '') => `<select id="${id}" name="${id}" ${attrs}>${opts.map((o) => `<option value="${esc(o.key)}"${o.key === value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
-const checksHTML = (name, legend, opts, values) => `<fieldset class="field"><legend>${esc(legend)}</legend><div class="checks">${opts.map((o) => `<label class="check"><input type="checkbox" name="${name}" value="${o.key}"${values.includes(o.key) ? ' checked' : ''}><span>${esc(o.label)}</span></label>`).join('')}</div></fieldset>`;
+const checksHTML = (name, legend, opts, values) => `<fieldset class="field"><legend>${esc(legend)}</legend><div class="checks">${opts.map((o, i) => `<label class="check"><input type="checkbox"${i ? '' : ` id="${name}-first"`} name="${name}" value="${o.key}"${values.includes(o.key) ? ' checked' : ''}><span>${esc(o.label)}</span></label>`).join('')}</div></fieldset>`;
 const linkLine = (label, url) => { const u = safeUrl(url); return u ? `<dt>${esc(label)}</dt><dd><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, '').slice(0, 60))}</a></dd>` : ''; };
 // Committee choices, keeping a value that is no longer on the list so saving never changes it silently.
 const committeeOpts = (current) => [...COMMITTEES, ...(current && !COMMITTEES.includes(current) ? [current] : [])].map((c) => ({ key: c, label: c }));
@@ -1794,8 +1811,8 @@ function collectEvent(form) {
   const v = (k) => String(fd.get(k) || '').trim();
   const coverage = !!fd.get('e-coverage');
   return {
-    title: v('e-title').replace(/\s+/g, ' '), date: v('e-date'), startTime: v('e-start'), endTime: v('e-end'), location: v('e-location'),
-    committee: v('e-committee'), contactName: v('e-name'), details: v('e-details'), link: v('e-link'),
+    title: oneLine(fd.get('e-title')), date: v('e-date'), startTime: v('e-start'), endTime: v('e-end'), location: oneLine(fd.get('e-location')),
+    committee: oneLine(fd.get('e-committee')), contactName: oneLine(fd.get('e-name')), details: v('e-details'), link: v('e-link'),
     coverage, coverageKinds: coverage ? fd.getAll('e-kinds').map(String) : [], coverageNote: coverage ? v('e-note') : ''
   };
 }
@@ -1846,7 +1863,7 @@ async function submitPost(form) {
 async function submitEvent(form) {
   const d = collectEvent(form);
   const time = (t) => !t || /^\d{2}:\d{2}$/.test(t);
-  if (d.date && !parse(d.date)) return formError('Use a real date for the event.', 'e-date');
+  if (d.date && (!parse(d.date) || !eventDateOk(d.date, todayISO()))) return formError('Use a real date for the event.', 'e-date');
   if (!time(d.startTime) || !time(d.endTime)) return formError('Use real times, like 7:00 PM.', time(d.startTime) ? 'e-end' : 'e-start');
   if (d.title.length < 3) return formError("Add the event's name.", 'e-title');
   if (d.title.length > 120) return formError('Keep the event name under 120 characters.', 'e-title');
@@ -1859,19 +1876,23 @@ async function submitEvent(form) {
   if (d.contactName.length > 80) return formError('Keep your name under 80 characters.', 'e-name');
   if (d.details.length > 2000) return formError('Keep the details under 2,000 characters.', 'e-details');
   if (d.link && (!/^https?:\/\/\S+$/i.test(d.link) || !safeUrl(d.link))) return formError('Links need to start with https://.', 'e-link');
-  if (d.coverage && !d.coverageKinds.length) return formError('Choose what you need: photos, video, or both.', '');
-  if (d.coverageKinds.some((k) => !COV[k])) return formError('Choose photos or video from the list.', '');
+  if (d.coverage && !d.coverageKinds.length) return formError('Choose what you need: photos, video, or both.', 'e-kinds-first');
+  if (d.coverageKinds.some((k) => !COV[k])) return formError('Choose photos or video from the list.', 'e-kinds-first');
   if (d.coverageNote.length > 800) return formError('Keep the note for the media committee under 800 characters.', 'e-note');
   const existing = form.dataset.id ? S.eventsById.get(form.dataset.id) : null;
   // A chair's events start today or later; an event already on a past date can keep it.
   if (isChair() && d.date < todayISO() && (!existing || existing.date !== d.date)) return formError('That date has passed. Choose today or a later date.', 'e-date');
   let saved;
-  try { saved = await withBusy(form, () => api.saveEvent(d, existing ? { id: existing.id } : {})); } catch (e) { return formError(e.message); }
+  try { saved = await withBusy(form, () => api.saveEvent(d, existing ? { id: existing.id } : {})); } catch (e) {
+    if (existing && EVENT_GONE.test(e.message || '')) { toast(e.message); return dropEvent(existing.id); }
+    return formError(e.message);
+  }
   const e = upsertEvent(saved);
   S.sel = e.date;
   const dd = parse(e.date);
   S.ym = { y: dd.getFullYear(), m: dd.getMonth() };
-  const asked = e.coverage && !(existing && existing.coverage);
+  // The media team is emailed about an event still to come, not one whose date has passed.
+  const asked = e.coverage && !(existing && existing.coverage) && e.date >= todayISO();
   toast(`${existing ? 'Event saved' : 'Event added'}${asked ? '. The media team will hear that it needs coverage.' : ''}`);
   if (existing) { S.drawer = { type: 'event', data: e.id, snap: '' }; drawDrawer(true); render(); return; }
   // A new event shows where it sits: leave Requests, Results, or the guide for the calendar.
@@ -1879,13 +1900,20 @@ async function submitEvent(form) {
   closeDrawer();
 }
 
-async function deleteEvent(id) {
-  try { await api.deleteEvent(id); } catch (e) { toast(e.message); return; }
+// Takes an event off this page, with its assignments, and closes its drawer: it was removed here,
+// or someone else removed it while it was open here.
+const EVENT_GONE = /^That event no longer exists\.$/;
+function dropEvent(id) {
   setEvents(S.events.filter((e) => e.id !== id));
   setAssignments(S.assignments.filter((a) => a.eventId !== id));
-  toast('Event deleted');
   render();
   closeDrawer();
+}
+
+async function deleteEvent(id) {
+  try { await api.deleteEvent(id); } catch (e) { toast(e.message); if (EVENT_GONE.test(e.message || '')) dropEvent(id); return; }
+  toast('Event deleted');
+  dropEvent(id);
 }
 
 // Assign a post or an event to the person picked in its drawer.
@@ -1899,7 +1927,12 @@ async function assignItem(kind, id, button) {
   if (note.length > 300) { toast('Keep the note under 300 characters.'); noteBox.focus(); return; }
   if (button) button.disabled = true;
   let res;
-  try { res = await api.assign({ kind, id, personKind, personId, note }); } catch (e) { toast(e.message); if (button) button.disabled = false; return; }
+  try { res = await api.assign({ kind, id, personKind, personId, note }); } catch (e) {
+    toast(e.message);
+    if (button) button.disabled = false;
+    if (kind === 'event' && EVENT_GONE.test(e.message || '')) dropEvent(id);
+    return;
+  }
   setAssignments([...S.assignments.filter((a) => a.id !== res.assignment.id), res.assignment]);
   const own = isMyAssignment(normAssign(res.assignment));
   toast(own ? 'Assigned to you.' : res.emailed ? `Assigned to ${person.name}. He gets an email.`
@@ -2088,7 +2121,14 @@ async function signOut() {
 }
 
 // ---------------------------------------------------------------- export
-function csvCell(v) { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
+// A cell that starts with =, +, -, @, a tab, or a carriage return gets a single quote in front, so a
+// spreadsheet shows what was typed and does not run it as a formula. Only text a person typed can
+// start that way: the dates, times, and labels the page writes never do.
+function csvCell(v) {
+  let s = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
 // The exports hold what the agenda shows, posts and events alike.
 const exportList = agendaList;
 const assignedNames = (kind, id) => assignedTo(kind, id).map((a) => a.name).join(', ');
@@ -2138,8 +2178,9 @@ function toICS(list) {
       lines.push('BEGIN:VEVENT', `UID:event-${e.id}@gil1906.org`, `DTSTAMP:${stampNow}`);
       if (e.startTime) {
         lines.push(`DTSTART:${day}T${clock(e.startTime)}`);
-        // An end at or before the start is past midnight, so it lands on the next day.
-        if (e.endTime) lines.push(`DTEND:${e.endTime > e.startTime ? day : next}T${clock(e.endTime)}`);
+        // An end before the start is past midnight, so it lands on the next day. An end at the
+        // start gives no length, so it is left out and the entry is a moment, not 24 hours.
+        if (e.endTime && e.endTime !== e.startTime) lines.push(`DTEND:${e.endTime > e.startTime ? day : next}T${clock(e.endTime)}`);
       } else lines.push(`DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${next}`);
       lines.push(`SUMMARY:${icsEsc(e.title)}`, `DESCRIPTION:${icsEsc(desc)}`, 'CATEGORIES:Event');
       if (e.location) lines.push(`LOCATION:${icsEsc(e.location)}`);
@@ -2429,7 +2470,7 @@ async function setChair(id, chair) {
   try { await api.setChair(id, chair, committee); } catch (e) { toast(e.message); return; }
   S.access.pending = null;
   const name = m ? m.name : 'He';
-  toast(chair ? `${name} can now send requests for ${committee}.` : `${name} can view the calendar. He no longer sends requests.`);
+  toast(chair ? `${name} can now send requests${eventsOn() ? ' and add events' : ''} for ${committee}.` : `${name} can view the calendar. He no longer sends requests.`);
   await loadAccess();
 }
 // On the media committee a Brother can be assigned posts and coverage. Taking him off leaves what he
@@ -2476,8 +2517,9 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.id === 'gc-quick-status') setPostStatus(t.dataset.id, t.value);
-  else if (t.id === 'gc-f-program') { S.f.program = t.value; renderMain(); renderRail(); }
-  else if (t.id === 'gc-f-status') { S.f.status = t.value; renderMain(); renderRail(); }
+  // The whole page, shell included: the Events toggle steps aside while either one is set.
+  else if (t.id === 'gc-f-program') { S.f.program = t.value; render(); }
+  else if (t.id === 'gc-f-status') { S.f.status = t.value; render(); }
   else if (t.id === 'r-youth') { const row = $('#gc-releases-row', el.drawer); if (row) row.hidden = !t.checked; }
   else if (t.id === 'e-coverage') { const box = $('#gc-coverage-box', el.drawer); if (box) box.hidden = !t.checked; }
   else if (t.id === 'gc-assign-who') holdAssign();
@@ -2563,8 +2605,9 @@ async function refreshIdentity() {
   if (S.role === 'staff') store.del('was-member');
 }
 
-// Everyone the media team can assign to. It loads once, and again after Manage access changes who
-// is on the media committee.
+// Everyone the media team can assign to. It loads with the events, on every refresh, so a Brother
+// another login just put on the media committee shows up without a reload. If a read fails, the
+// list already here stays.
 async function loadTeam() {
   if (!isStaff() || !eventsOn()) { S.team = null; return; }
   try { S.team = (await api.assignable()).filter((x) => x && x.id && (x.kind === 'staff' || x.kind === 'member')); } catch (e) {
@@ -2584,12 +2627,18 @@ async function loadEvents() {
     setEvents(events);
     setAssignments(assignments);
   } catch (e) {
-    if (NOT_SET_UP.test(e.message || '')) { S.eventsOff = true; setEvents([], false); setAssignments([]); S.team = null; return; }
+    if (NOT_SET_UP.test(e.message || '')) {
+      const was = S.eventsOff;
+      S.eventsOff = true; setEvents([], false); setAssignments([]); S.team = null;
+      // Drawn again now, not when the slower reads finish, so nothing about events lingers.
+      if (!was) { if (S.drawer && S.drawer.type === 'event-edit') closeDrawer(); render(); }
+      return;
+    }
     console.warn('Events could not load', e);
     if (!S.loaded.events && !eventsWarned) { eventsWarned = true; toast('Events could not load. Reload the page to try again.'); }
     return;
   }
-  if (isStaff() && !S.team) await loadTeam();
+  if (isStaff()) await loadTeam();
 }
 
 async function loadData() {

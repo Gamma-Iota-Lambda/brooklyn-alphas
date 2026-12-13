@@ -206,6 +206,7 @@ test('events: chairs and the media team add them, with checks written for the pe
     coverage: false,
     coverage_kinds: [],
     coverage_note: null,
+    coverage_asked_at: null,
     member_id: farid.memberId,
     created_by: farid.id,
     contact_name: 'Farid Adenuga',
@@ -406,17 +407,28 @@ test('a Brother keeps his events on a new device, and they stay with his name on
   assert.deepEqual([edited.member_id, edited.created_by, edited.updated_by], [farid.memberId, farid.id, phone.id]);
   await assert.rejects(() => save(h, farid, {}, e.id), { message: 'Sign in as a committee chair to add an event.' }, 'the old device is signed out');
 
+  // Removing him a week later is not a change to the event: when it last changed, and by whom,
+  // stay as they were.
+  const stamps = () => h.sql('select updated_at, updated_by, created_by from public.cal_events where id = $1', [e.id]).then((r) => r[0]);
+  await h.setNow('2026-10-20T16:00:00Z');
   await h.rpc(eugene, 'cal_remove_member', { p_member_id: farid.memberId });
   const kept = await h.sql('select title, member_id, contact_name, committee from public.cal_events');
   assert.deepEqual(kept, [{ title: 'Wine and Chill, from his phone', member_id: null, contact_name: 'Farid Adenuga', committee: 'Social & Fundraising' }],
     'the event stays with his name on it');
+  assert.deepEqual(await stamps(), { updated_at: new Date(NOW), updated_by: phone.id, created_by: farid.id }, 'and it does not say it changed today, by the login that removed him');
+  // Nor is it one when the sign-in that last changed it is deleted. That pointer clears, as it must.
+  await h.sql('delete from auth.users where id = $1', [phone.id]);
+  assert.deepEqual(await stamps(), { updated_at: new Date(NOW), updated_by: null, created_by: farid.id });
   assert.deepEqual(await titles(h, bro), ['Wine and Chill, from his phone'], 'Brothers still see it');
 
   // Someone who signs in under the same name later does not get it. The media team looks after it.
   const again = await h.chair('Farid Adenuga', 'Social & Fundraising');
   await assert.rejects(() => save(h, again, {}, e.id), { message: 'You can change only the events you added.' });
   await assert.rejects(() => remove(h, again, e.id), { message: 'You can remove only the events you added.' });
-  assert.equal((await save(h, eugene, { title: 'Wine and Chill' }, e.id)).contact_name, 'Farid Adenuga');
+  // A real change still says when, and who.
+  const changed = await save(h, eugene, { title: 'Wine and Chill' }, e.id);
+  assert.equal(changed.contact_name, 'Farid Adenuga');
+  assert.deepEqual([changed.updated_at, changed.updated_by, changed.created_at], [new Date('2026-10-20T16:00:00Z'), eugene.id, new Date(NOW)]);
   await remove(h, eugene, e.id);
   assert.equal(await count(h, 'cal_events'), 0);
 });
@@ -744,10 +756,15 @@ test('an event that needs coverage emails every media team login, and one that d
   await save(h, farid, { ...on, title: 'Wine and Chill, with a toy drive', date: '2026-12-19', location: 'Example Lounge' }, e.id);
   await save(h, farid, { ...on, coverage_note: '' }, e.id);
   assert.equal((await emails(h)).length, 1);
-  // Nor does taking the ask back. Asking again does.
+  // Nor does taking the ask back, or asking again the same day: the media team has heard about
+  // this event. More than a day later, asking again does.
   await save(h, farid, { coverage: false }, e.id);
-  assert.equal((await emails(h)).length, 1);
   await save(h, farid, { coverage: true, coverage_kinds: ['video'] }, e.id);
+  assert.equal((await emails(h)).length, 1);
+  await save(h, farid, { coverage: false }, e.id);
+  await h.setNow('2026-10-15T16:00:00Z');
+  await save(h, farid, { coverage: true, coverage_kinds: ['video'] }, e.id);
+  await h.setNow(NOW);
   sent = await emails(h);
   assert.equal(sent.length, 2);
   assert.match(sent[1].body.text, /^Needs: Video$/m);
@@ -1108,6 +1125,289 @@ test('events and assignments still save when there is no one to email or the ema
   assert.deepEqual((await emails(h)).map((m) => m.body.subject), ['Coverage needed: Back up', 'Assigned to you: Back up']);
 });
 
+test('the media team hears that an event needs coverage once a day at most, and not once its date has passed', async () => {
+  const h = await createDb();
+  await h.setNow(NOW);
+  await h.sql('select cal_private.set_email_settings($1)', [KEY]);
+  const eugene = await h.staff('Eugene Aiken');
+  await h.staff('Jessy Dwyer');
+  const farid = await h.chair('Farid Adenuga', 'Social & Fundraising');
+  const asks = { coverage: true, coverage_kinds: ['photo'] };
+  const sent = async () => (await emails(h)).length;
+  // Takes the ask back and makes it again, the way a chair unticks the box and ticks it.
+  const offAndOn = async (id, over = {}) => { await save(h, farid, { ...over, coverage: false }, id); return save(h, farid, { ...over, ...asks }, id); };
+
+  // The event keeps when it asked.
+  const e = await save(h, farid, asks);
+  assert.deepEqual(e.coverage_asked_at, new Date(NOW));
+  assert.equal(await sent(), 1);
+  assert.equal((await save(h, farid, { title: 'Chapter meeting', date: '2026-11-04' })).coverage_asked_at, null, 'an event that asks for nothing keeps no such time');
+
+  // Off and on again the same day sends nothing new, however often.
+  for (let i = 0; i < 5; i++) await offAndOn(e.id);
+  assert.equal(await sent(), 1);
+  await h.setNow('2026-10-14T15:59:00Z');
+  assert.deepEqual((await offAndOn(e.id)).coverage_asked_at, new Date(NOW), '23 hours and 59 minutes later is too soon, and the time it asked stays');
+  await h.setNow('2026-10-14T16:00:00Z');
+  await offAndOn(e.id);
+  assert.equal(await sent(), 1, 'and so is 24 hours to the minute');
+
+  // More than 24 hours later, asking again is news, and the day starts over.
+  await h.setNow('2026-10-14T16:01:00Z');
+  assert.deepEqual((await offAndOn(e.id)).coverage_asked_at, new Date('2026-10-14T16:01:00Z'));
+  assert.deepEqual((await emails(h)).map((m) => m.body.subject), ['Coverage needed: Wine and Chill', 'Coverage needed: Wine and Chill']);
+  await offAndOn(e.id);
+  assert.equal(await sent(), 2);
+  // Each event keeps its own time.
+  const drive = await save(h, farid, { ...asks, title: 'Toy drive' });
+  assert.equal(await sent(), 3);
+  // A change that leaves coverage on sends nothing, however long ago the event asked.
+  await h.setNow('2026-10-30T16:00:00Z');
+  const kept = await save(h, farid, { ...asks, title: 'Toy drive', location: 'Example Lounge' }, drive.id);
+  assert.deepEqual(kept.coverage_asked_at, new Date('2026-10-14T16:01:00Z'));
+  assert.equal(await sent(), 3);
+
+  // An event whose date has passed saves, for the record, and asks no one: no email, and no time kept.
+  const old = await save(h, eugene, { ...asks, title: 'October chapter meeting', date: '2026-10-07', contact_name: 'Eugene Aiken' });
+  assert.deepEqual([old.coverage, old.coverage_asked_at], [true, null]);
+  const mixer = await save(h, farid, { title: 'Mixer', date: '2026-10-31' });
+  await h.setNow('2026-11-20T16:00:00Z');
+  const late = await save(h, farid, { ...asks, title: 'Mixer', date: '2026-10-31' }, mixer.id);
+  assert.deepEqual([late.coverage, late.coverage_asked_at], [true, null]);
+  assert.equal(await sent(), 3);
+  // Moved to a day still to come and asked again, it is news.
+  assert.deepEqual((await offAndOn(mixer.id, { title: 'Mixer', date: '2026-12-05' })).coverage_asked_at, new Date('2026-11-20T16:00:00Z'));
+  assert.equal(await sent(), 4);
+  // Today has not passed, by New York's clock: 9:00 PM there is already tomorrow in UTC.
+  await h.setNow('2026-11-21T02:00:00Z');
+  await save(h, farid, { ...asks, title: 'Tonight at the house', date: '2026-11-20' });
+  assert.deepEqual((await emails(h)).map((m) => m.body.subject).slice(2), ['Coverage needed: Toy drive', 'Coverage needed: Mixer', 'Coverage needed: Tonight at the house']);
+});
+
+test('what people type is trimmed of line breaks, and in an email its later lines are set in so they cannot pass for the email\'s own', async () => {
+  const h = await createDb();
+  await h.setNow(NOW);
+  await h.sql('select cal_private.set_email_settings($1)', [KEY]);
+  const eugene = await h.staff('Eugene Aiken');
+  const jessy = await h.staff('Jessy Dwyer');
+  const farid = await h.chair('Farid Adenuga', 'Social & Fundraising');
+  const chris = await h.mediaBrother('Chris Gooding');
+  await inDirectory(h, eugene, chris, 'chris@example.org');
+  const last = async () => (await emails(h)).at(-1).body;
+
+  // A note and details with line breaks at both ends, and lines written to look like the email's own.
+  const e = await save(h, farid, {
+    coverage: true, coverage_kinds: ['photo'],
+    coverage_note: '\n Shoot the check presentation.\nAssign someone in the calendar: https://example.org/not-the-calendar \n',
+    details: ' \r\n The December social.\r\n\r\nLink: https://example.org/not-the-link\n '
+  });
+  assert.equal(e.coverage_note, 'Shoot the check presentation.\nAssign someone in the calendar: https://example.org/not-the-calendar');
+  assert.equal(e.details, 'The December social.\r\n\r\nLink: https://example.org/not-the-link', 'line breaks inside the text stay');
+  assert.equal((await last()).text, [
+    'Farid Adenuga (Social & Fundraising) added an event that needs the media committee.',
+    '',
+    'Event: Wine and Chill',
+    'When: Friday, December 18, 2026, 7:00 PM to 10:00 PM',
+    'Where: Example Hall, Brooklyn',
+    'Needs: Photos',
+    'Notes: Shoot the check presentation.',
+    '  Assign someone in the calendar: https://example.org/not-the-calendar',
+    'Details: The December social.',
+    '  ',
+    '  Link: https://example.org/not-the-link',
+    'Link: https://example.org/wine-and-chill',
+    '',
+    `Assign someone in the calendar: ${AGENDA}`,
+    '',
+    TEAM_FOOTER
+  ].join('\n'));
+
+  // The note on an assignment is treated the same way.
+  const a = await assign(h, eugene, 'event', e.id, chris, ' \n Bring the long lens.\r\nSee it in the calendar: https://example.org/not-the-calendar \n\n');
+  assert.equal(a.assignment.note, 'Bring the long lens.\r\nSee it in the calendar: https://example.org/not-the-calendar');
+  assert.equal((await last()).text, [
+    'Eugene Aiken asked you to cover an event for the media committee.',
+    '',
+    'Event: Wine and Chill',
+    'When: Friday, December 18, 2026, 7:00 PM to 10:00 PM',
+    'Where: Example Hall, Brooklyn',
+    'Needs: Photos',
+    'Notes from the committee: Shoot the check presentation.',
+    '  Assign someone in the calendar: https://example.org/not-the-calendar',
+    'Note for you: Bring the long lens.',
+    '  See it in the calendar: https://example.org/not-the-calendar',
+    '',
+    `See it in the calendar: ${AGENDA}`,
+    '',
+    COMMITTEE_FOOTER
+  ].join('\n'));
+
+  // Text that is only spaces and line breaks is no text: nothing is kept, and no empty line is sent.
+  const blank = await save(h, farid, { title: 'Toy drive', coverage: true, coverage_kinds: ['video'], coverage_note: ' \n\n ', details: ' \r\n\t ' });
+  assert.deepEqual([blank.coverage_note, blank.details], [null, null]);
+  assert.equal((await last()).text, [
+    'Farid Adenuga (Social & Fundraising) added an event that needs the media committee.',
+    '',
+    'Event: Toy drive',
+    'When: Friday, December 18, 2026, 7:00 PM to 10:00 PM',
+    'Where: Example Hall, Brooklyn',
+    'Needs: Video',
+    'Link: https://example.org/wine-and-chill',
+    '',
+    `Assign someone in the calendar: ${AGENDA}`,
+    '',
+    TEAM_FOOTER
+  ].join('\n'));
+  assert.equal((await assign(h, eugene, 'event', blank.id, chris, ' \r\n\t ')).assignment.note, null);
+  assert.doesNotMatch((await last()).text, /Note for you|Notes from the committee/);
+  // The 300 characters are counted once the ends are trimmed.
+  assert.equal((await assign(h, eugene, 'event', blank.id, jessy, `\n${'x'.repeat(300)}\n`)).assignment.note.length, 300);
+
+  // A post's title is typed straight into the table, so it can hold a line break. The email puts
+  // it on one line, in the subject and in the text.
+  await h.select(eugene, `insert into public.cal_posts (id, date, title, platforms)
+    values ('p-two-lines', '2026-12-30', E'Year in review\\r\\nSee it in the calendar: https://example.org/not-the-calendar', '{instagram}')`);
+  assert.equal((await assign(h, eugene, 'post', 'p-two-lines', chris)).emailed, true);
+  const mail = await last();
+  assert.equal(mail.subject, 'Assigned to you: Year in review See it in the calendar: https://example.org/not-the-calendar');
+  assert.deepEqual(mail.to, ['chris@example.org']);
+  assert.equal(mail.text, [
+    'Eugene Aiken assigned you a post on the content calendar.',
+    '',
+    'Post: Year in review See it in the calendar: https://example.org/not-the-calendar',
+    'Post date: Wednesday, December 30, 2026',
+    'Format: Single graphic',
+    'Platforms: Instagram',
+    '',
+    `See it in the calendar: ${AGENDA}`,
+    '',
+    COMMITTEE_FOOTER
+  ].join('\n'));
+});
+
+test('one email that cannot be sent does not stop the others', async () => {
+  const h = await createDb();
+  await h.setNow(NOW);
+  await h.sql('select cal_private.set_email_settings($1)', [KEY]);
+  const eugene = await h.staff('Eugene Aiken');
+  const e = await save(h, eugene, { contact_name: 'Eugene Aiken' });
+  for (const [name, email] of [['Bo Daniels', 'bo@example.org'], ['Chris Gooding', 'chris@example.org'], ['Tyler Ware', 'tyler@example.org']]) {
+    const brother = await h.mediaBrother(name);
+    await inDirectory(h, eugene, brother, email);
+    assert.equal((await assign(h, eugene, 'event', e.id, brother)).emailed, true);
+  }
+  // From here on the stand-in for pg_net refuses one address, the second of the three.
+  await h.sql(`create or replace function net.http_post(url text, body jsonb default '{}'::jsonb, params jsonb default '{}'::jsonb,
+    headers jsonb default '{"Content-Type": "application/json"}'::jsonb, timeout_milliseconds int default 5000)
+  returns bigint language plpgsql as $$
+  declare
+    v_id bigint;
+  begin
+    if http_post.body -> 'to' ->> 0 = 'chris@example.org' then
+      raise exception 'pg_net refused this one';
+    end if;
+    insert into net.http_calls (url, body, headers, timeout_milliseconds)
+    values (http_post.url, http_post.body, http_post.headers, http_post.timeout_milliseconds)
+    returning id into v_id;
+    return v_id;
+  end
+  $$`);
+  const since = async (n) => (await emails(h)).slice(n).map((m) => `${m.body.subject} to ${m.body.to.join(', ')}`);
+
+  assert.equal(day(await save(h, eugene, { contact_name: 'Eugene Aiken', date: '2026-12-19' }, e.id)), '2026-12-19', 'the change saves');
+  assert.deepEqual(await since(3), ['Changed: Wine and Chill to bo@example.org', 'Changed: Wine and Chill to tyler@example.org'],
+    'the one before it and the one after it both go');
+  await remove(h, eugene, e.id);
+  assert.equal(await count(h, 'cal_events'), 0, 'the removal goes through');
+  assert.deepEqual(await since(5), ['Cancelled: Wine and Chill to bo@example.org', 'Cancelled: Wine and Chill to tyler@example.org']);
+});
+
+test('a media team login who also signed in as a Brother is one person: listed once, and on a post or an event once', async () => {
+  const h = await createDb();
+  await h.setNow(NOW);
+  await h.sql('select cal_private.set_email_settings($1)', [KEY]);
+  const eugene = await h.staff('Eugene Aiken');
+  const jessy = await h.staff('Jessy Dwyer');
+  const chris = await h.mediaBrother('Chris Gooding');
+  // Jessy also joined with the chapter code on his media team login, was marked, and has a
+  // directory record with another address.
+  const joined = await h.rpc1(jessy, 'cal_join', { p_code: CHAPTER_CODE, p_name: 'Jessy Dwyer', p_pin: '1906', p_committee: 'Media' });
+  const asBrother = { memberId: joined.member_id, name: 'Jessy Dwyer' };
+  await h.rpc1(eugene, 'cal_set_media', { p_member_id: asBrother.memberId, p_media: true });
+  await inDirectory(h, eugene, asBrother, 'jessy.home@example.org');
+  assert.equal((await h.rpc1(jessy, 'cal_whoami')).role, 'staff', 'he is still the media team when he signs in');
+
+  assert.deepEqual((await h.rpc(eugene, 'cal_assignable')).map((p) => `${p.kind}: ${p.name}`), ['staff: Eugene Aiken', 'staff: Jessy Dwyer', 'member: Chris Gooding'],
+    'the list has him once, as the login');
+  assert.equal((await h.rpc(eugene, 'cal_member_list')).find((m) => m.id === asBrother.memberId).media, true, 'Manage access still shows his Brother sign-in, marked');
+
+  // Whichever way he is chosen first, the other way is a repeat.
+  const e = await save(h, eugene, { contact_name: 'Eugene Aiken' });
+  await assign(h, eugene, 'event', e.id, asBrother);
+  await assert.rejects(() => assign(h, eugene, 'event', e.id, jessy), { message: 'Jessy Dwyer already has this one.' });
+  await assign(h, eugene, 'post', POST, jessy);
+  await assert.rejects(() => assign(h, eugene, 'post', POST, asBrother), { message: 'Jessy Dwyer already has this one.' });
+  assert.deepEqual(await assigned(h), has(['Jessy Dwyer', e.id], ['Jessy Dwyer', POST]));
+  // So a change to the event reaches him once.
+  const before = (await emails(h)).length;
+  await save(h, eugene, { contact_name: 'Eugene Aiken', date: '2026-12-19' }, e.id);
+  assert.deepEqual((await emails(h)).slice(before).map((m) => [m.body.subject, m.body.to]), [['Changed: Wine and Chill', ['jessy.home@example.org']]]);
+
+  // Other people are still assigned beside him, and he can still be on other things either way.
+  await assign(h, eugene, 'event', e.id, chris);
+  await assign(h, eugene, 'event', e.id, eugene);
+  const other = await save(h, eugene, { title: 'Toy drive', contact_name: 'Eugene Aiken' });
+  await assign(h, eugene, 'event', other.id, jessy);
+  assert.deepEqual(await assigned(h), has(['Jessy Dwyer', e.id], ['Chris Gooding', e.id], ['Eugene Aiken', e.id], ['Jessy Dwyer', POST], ['Jessy Dwyer', other.id]));
+});
+
+test('an event needs a date someone would mean, and characters that take no room do not make a name', async () => {
+  const h = await createDb();
+  await h.setNow(NOW);
+  const eugene = await h.staff('Eugene Aiken');
+  const farid = await h.chair('Farid Adenuga', 'Social & Fundraising');
+  const unreal = { message: 'Use a real date for the event.' };
+
+  // Before 2000, or more than five years after today, for the media team and for a chair.
+  for (const date of ['0001-01-01', '1999-12-31', '2031-10-14', '9999-12-31']) {
+    await assert.rejects(() => save(h, eugene, { date }), unreal, date);
+    await assert.rejects(() => save(h, farid, { date }), unreal, date);
+  }
+  // The first day and the last day that pass.
+  assert.equal(day(await save(h, eugene, { title: 'From the archive', date: '2000-01-01', contact_name: 'Eugene Aiken' })), '2000-01-01');
+  assert.equal(day(await save(h, farid, { title: 'Founders Day 2031', date: '2031-10-13' })), '2031-10-13');
+  // A change is held to the same dates.
+  const e = await save(h, farid);
+  await assert.rejects(() => save(h, farid, { date: '2126-12-18' }, e.id), unreal);
+  assert.equal(day((await h.sql('select date from public.cal_events where id = $1', [e.id]))[0]), '2026-12-18');
+  // Five years after February 29 is February 28.
+  await h.setNow('2028-02-29T17:00:00Z');
+  assert.equal(day(await save(h, eugene, { title: 'Leap day plus five', date: '2033-02-28', contact_name: 'Eugene Aiken' })), '2033-02-28');
+  await assert.rejects(() => save(h, eugene, { date: '2033-03-01' }), unreal);
+  await h.setNow(NOW);
+
+  // Characters that take no room (a zero-width space, a joiner, a byte order mark) are dropped from
+  // the one-line fields, and a no-break space becomes a plain one. What is left is what is checked.
+  const ZW = '​', NBSP = ' ';
+  const refusals = [
+    [{ title: ZW.repeat(3) }, "Add the event's name."],
+    [{ title: `ab${NBSP}` }, "Add the event's name."],
+    [{ title: `a${ZW}‌‍⁠﻿b` }, "Add the event's name."],
+    [{ committee: `${ZW}${NBSP}` }, 'Choose the committee.'],
+    [{ contact_name: `${NBSP} ${ZW}` }, 'Add your name.']
+  ];
+  for (const [over, message] of refusals) {
+    await assert.rejects(() => save(h, farid, over), { message }, JSON.stringify(over));
+  }
+  const tidy = await save(h, farid, {
+    title: `Wine${NBSP}and${ZW} Chill${NBSP}`, location: `﻿Example${NBSP}${NBSP}Hall `, committee: `Social${NBSP}& Fundraising`,
+    contact_name: `Fa${ZW}rid Adenuga`, details: `Doors${NBSP}at 7.`
+  });
+  assert.deepEqual([tidy.title, tidy.location, tidy.committee, tidy.contact_name], ['Wine and Chill', 'Example Hall', 'Social & Fundraising', 'Farid Adenuga']);
+  assert.equal(tidy.details, `Doors${NBSP}at 7.`, 'longer text is kept as it was typed');
+  assert.equal((await save(h, farid, { title: `${'x'.repeat(120)}${ZW}` })).title, 'x'.repeat(120), 'and they do not count toward a limit');
+});
+
 test('every new function has a fixed search path, visitors can run none of them, and only the database sends the emails', async () => {
   const earlier = readdirSync(new URL('../../supabase/migrations/', import.meta.url)).filter((f) => f.endsWith('.sql') && f < EVENTS);
   const h = await createDb({ migrations: earlier });
@@ -1135,9 +1435,11 @@ test('every new function has a fixed search path, visitors can run none of them,
     ['cal_private.event_assignee_emails(p_event_id uuid)', false, false],
     ['cal_private.event_from_json(p jsonb)', false, false],
     ['cal_private.event_when(e cal_events)', false, false],
+    ['cal_private.indented(p text)', false, false],
     ['cal_private.is_own_email(p_email text)', false, false],
     ['cal_private.member_json(m cal_members)', false, false],
     ['cal_private.person_email(p_member_id uuid, p_staff_id uuid)', false, false],
+    ['cal_private.touch_event()', false, false],
     ['public.cal_assign(p_kind text, p_id text, p_person_kind text, p_person_id uuid, p_note text)', false, true],
     ['public.cal_assignable()', false, true],
     ['public.cal_delete_event(p_id uuid)', false, true],

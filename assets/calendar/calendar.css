@@ -220,9 +220,11 @@
 .gc .chip.ev:hover { background: var(--gold-wash); }
 .gc .chip .mark { margin-top: 4px; }
 .gc .tm { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* An event chip reads in two lines: its time (or "Event"), then its name on one line. */
-.gc .chip.ev .t { display: block; flex: 1; }
-.gc .chip.ev .tm, .gc .chip.ev .tt { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* An event chip reads top to bottom: its time (or "Event"), then its name on up to two lines, as
+   a post's title has. */
+.gc .chip.ev .t { display: block; flex: 1; min-width: 0; }
+.gc .chip.ev .tm { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gc .chip.ev .tt { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 /* The camera: this event asked the media committee to shoot it. Amber while no one has it. */
 .gc .chip .cam { position: absolute; top: 5px; right: 6px; color: var(--muted); }
 .gc .chip.ev:has(.cam) .tm { padding-right: 16px; }
@@ -264,7 +266,7 @@
 .gc .when .dn { margin-top: 3px; font-family: var(--font-display); font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .gc .row.today .when .dn { color: var(--gold-text); }
 .gc .what { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.gc .ttl { font-size: 15.5px; font-weight: 500; line-height: 1.3; }
+.gc .ttl { font-size: 15.5px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
 .gc .cpt { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
 .gc .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; color: var(--muted); font-size: 12.5px; }
 .gc .tag { display: inline-flex; align-items: center; gap: 6px; color: var(--fg); }
@@ -314,6 +316,7 @@
 .gc .up button:hover .ut { color: var(--gold-text); }
 .gc .ud { padding-top: 1px; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .gc .ut { display: flex; gap: 7px; align-items: baseline; min-width: 0; }
+.gc .ut > span { min-width: 0; overflow-wrap: anywhere; }
 .gc .ut .dot { transform: translateY(-1px); }
 .gc .ut .mark, .gc .legend .mark { transform: translateY(-1px) rotate(45deg); }
 .gc .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
@@ -382,7 +385,9 @@
 }
 .gc .dform { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .gc .dhead { display: flex; gap: 14px; align-items: flex-start; justify-content: space-between; padding: 20px 22px 14px; border-bottom: 1px solid var(--line); }
-.gc .dhead h2 { margin: 4px 0 0; font-family: var(--font-display); font-weight: 600; font-size: 28px; line-height: 1.15; text-wrap: balance; }
+/* One long word in a title wraps inside the head, so Close stays on the screen. */
+.gc .dhead > div { min-width: 0; }
+.gc .dhead h2 { margin: 4px 0 0; font-family: var(--font-display); font-weight: 600; font-size: 28px; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
 .gc .dhead h2:focus { outline: none; }
 .gc .dbody { display: flex; flex: 1; flex-direction: column; gap: 16px; padding: 18px 22px 24px; overflow-y: auto; overscroll-behavior: contain; }
 .gc .dfoot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; padding: 12px 22px; border-top: 1px solid var(--line); }

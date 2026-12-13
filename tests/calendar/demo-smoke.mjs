@@ -108,6 +108,7 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.check('#e-coverage');
   await drawer(page).getByRole('button', { name: 'Add event' }).click();
   assert.equal(await page.textContent('#gc-form-err'), 'Choose what you need: photos, video, or both.');
+  assert.equal(await page.evaluate(() => `${document.activeElement.name}=${document.activeElement.value}`), 'e-kinds=photo', 'focus moves to the first box to tick');
   await page.check('input[name="e-kinds"][value="photo"]');
   await page.check('input[name="e-kinds"][value="video"]');
   await page.fill('#e-note', 'Example note: the awards and a group photo.');
@@ -222,6 +223,83 @@ const drawer = (page) => page.locator('#gc-drawer');
   assert.match(vevent, new RegExp(`DTEND:${stamp}T210000\r\n`));
   assert.match(vevent, /LOCATION:Example Hall\\, Brooklyn/);
 
+  step('choosing a status or a program sets the Events toggle aside, and clearing it brings the events back');
+  const eventsToggle = page.locator('.cat-toggle.ev');
+  const eventRows = () => page.locator('#gc-view .row:has(.mark)').count();
+  const eventsShown = await eventRows();
+  assert.ok(eventsShown > 0);
+  for (const pick of ['#gc-f-status', '#gc-f-program']) {
+    await page.selectOption(pick, { index: 1 });
+    assert.equal(await eventsToggle.isDisabled(), true, 'an event has no status and no program, so the toggle steps aside at once');
+    assert.match(await eventsToggle.getAttribute('title'), /Clear those two filters to see events\./);
+    assert.equal(await eventRows(), 0);
+    await page.selectOption(pick, '');
+    assert.equal(await eventsToggle.isDisabled(), false, 'and it comes back with the filter cleared');
+    assert.equal(await eventsToggle.getAttribute('aria-pressed'), 'true');
+    assert.equal(await eventRows(), eventsShown, 'with the events, and no reload');
+  }
+
+  step('an event that is over and asked for coverage does not say it needs it, and no one is told the media team will hear');
+  await page.locator('#gc-actions').getByRole('button', { name: 'Add event' }).click();
+  await page.waitForSelector('#e-title');
+  await page.fill('#e-title', 'Smoke test past event');
+  await page.fill('#e-date', inDays(-6));
+  await page.selectOption('#e-committee', 'Education');
+  await page.fill('#e-name', 'Example Staffer');
+  await page.check('#e-coverage');
+  await page.check('input[name="e-kinds"][value="photo"]');
+  await drawer(page).getByRole('button', { name: 'Add event' }).click();
+  assert.equal(await toastSays(page, 'Event added'), 'Event added', 'the media team is not emailed about a day that has passed');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+  await page.check('#gc-past');
+  const pastRow = page.locator('#gc-view .row', { hasText: 'Smoke test past event' });
+  assert.doesNotMatch(await pastRow.innerText(), /Needs coverage|Covered/, 'no pill: it is over, and no one had it');
+  assert.match(await page.locator('#gc-work [data-work="cover"]').innerText(), /Needs coverage\s*0/, 'and it is not counted as waiting');
+  await pastRow.click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) #gc-assign');
+  assert.doesNotMatch(await drawer(page).locator('.tags').textContent(), /Needs coverage/);
+  await page.selectOption('#gc-assign-who', { label: 'Example Photographer' });
+  await drawer(page).getByRole('button', { name: 'Assign', exact: true }).click();
+  await toastSays(page, 'Assigned to Example Photographer');
+  assert.match(await drawer(page).locator('.tags').textContent(), /Covered/, 'once someone had it, it says Covered');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+  await page.uncheck('#gc-past');
+
+  step('a crowded day keeps a post among its chips, and the exports take a name that starts like a formula and an event with no length');
+  // Two more events on a day that has one event and one post. The first is named like a
+  // spreadsheet formula and ends when it starts.
+  for (const [title, at] of [['=2+2 Smoke test formula', '19:00'], ['Smoke test crowded day', '20:00']]) {
+    await page.locator('#gc-actions').getByRole('button', { name: 'Add event' }).click();
+    await page.waitForSelector('#e-title');
+    await page.fill('#e-title', title);
+    await page.fill('#e-date', inDays(9));
+    await page.fill('#e-start', at);
+    await page.fill('#e-end', at);
+    await page.selectOption('#e-committee', 'Education');
+    await page.fill('#e-name', 'Example Staffer');
+    await drawer(page).getByRole('button', { name: 'Add event' }).click();
+    await toastSays(page, 'Event added');
+    await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+  }
+  const [csvDl2] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Spreadsheet' }).click()]);
+  const csv2 = readFileSync(await csvDl2.path(), 'utf8').split('\r\n');
+  assert.ok(csv2.find((l) => l.includes('Smoke test formula')).startsWith(`${inDays(9)},'=2+2 Smoke test formula,Event,`), 'a single quote keeps a spreadsheet from running it');
+  assert.ok(csv2.find((l) => l.includes('NYACOA')).startsWith(`${inDays(2)},"GIL brothers in NYACOA leadership, confirmed",Chapter events,`), 'and every other cell is written as before');
+  const [icsDl2] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Calendar file' }).click()]);
+  const noLength = readFileSync(await icsDl2.path(), 'utf8').split('BEGIN:VEVENT').find((v) => v.includes('Smoke test formula'));
+  assert.match(noLength, new RegExp(`DTSTART:${inDays(9).replace(/-/g, '')}T190000\r\n`));
+  assert.doesNotMatch(noLength, /DTEND/, 'an end at the start is left out, so it is not a 24 hour entry');
+  await page.locator('.tab', { hasText: 'Calendar' }).click();
+  await page.waitForSelector('.monthbar');
+  const crowded = page.locator(`.cell:has(.daynum[data-date="${inDays(9)}"]) .chips > *`);
+  assert.deepEqual(await crowded.evaluateAll((nodes) => nodes.map((n) => (n.classList.contains('more') ? n.textContent : n.classList.contains('ev') ? 'event' : 'post'))),
+    ['event', 'event', 'post', '+1 more'], 'three events do not push the day\'s post off the grid');
+  const nameBox = await page.locator('.chip.ev .tt', { hasText: 'Smoke test formula' }).evaluate((n) => ({ lines: Math.round(n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight)), wraps: getComputedStyle(n).whiteSpace !== 'nowrap' }));
+  assert.deepEqual(nameBox, { lines: 2, wraps: true }, 'an event\'s name wraps to a second line, as a post\'s title does');
+  await page.locator('.tab', { hasText: 'Agenda' }).click();
+  await page.waitForSelector('.agendabar');
+
   step('requests: approve the example request onto the calendar');
   await page.locator('.tab', { hasText: 'Requests' }).click();
   await page.waitForSelector('.reqhead');
@@ -264,7 +342,7 @@ const drawer = (page) => page.locator('#gc-drawer');
   assert.match(await toastText(page), /Choose the committee/);
   await page.selectOption('.person select', 'Membership');
   await brotherRow().getByRole('button', { name: 'Make chair' }).click();
-  assert.match(await toastText(page), /Example Brother can now send requests for Membership/);
+  assert.equal(await toastSays(page, 'Example Brother can now'), 'Example Brother can now send requests and add events for Membership.');
   await page.waitForSelector('.person:has-text("Example Brother") .pill:has-text("Chair")');
   await brotherRow().getByRole('button', { name: 'Make viewer' }).click();
   assert.match(await toastText(page), /no longer sends requests/);
@@ -569,7 +647,7 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.locator('#gc-actions').getByRole('button', { name: 'Add event' }).click();
   await page.waitForSelector('#e-title');
   await page.waitForTimeout(350); // let the slide-in finish
-  await page.fill('#e-title', 'Smoke test phone event');
+  await page.fill('#e-title', 'Smoke test phone event Supercalifragilisticexpialidocious-Homecoming-Gala');
   await page.fill('#e-date', inDays(1));
   await page.fill('#e-start', '10:00');
   await page.selectOption('#e-committee', 'Education');
@@ -596,6 +674,17 @@ const drawer = (page) => page.locator('#gc-drawer');
   await toastSays(page, 'Event added');
   await page.waitForSelector('#gc-drawer', { state: 'hidden' });
   assert.equal(await page.locator(`.cellhit[data-date="${inDays(1)}"] .pips i.ev`).count(), 1, "the day's pip for an event is its own shape");
+  await page.locator(`.cellhit[data-date="${inDays(1)}"]`).click();
+  await page.locator('#gc-daypanel .row', { hasText: 'Smoke test phone event' }).click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) .dhead');
+  await page.waitForTimeout(350); // let the slide-in finish
+  const head = await page.evaluate(() => {
+    const right = (sel) => Math.round(document.querySelector(sel).getBoundingClientRect().right);
+    return { name: right('#gc-drawer .dhead h2'), close: right('#gc-drawer .dhead [data-act="close"]') };
+  });
+  assert.ok(head.name <= 390 && head.close <= 390, 'one long word in the name wraps, and Close stays on the screen');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll');
 
   step('phone: request form and sign-in drawer');

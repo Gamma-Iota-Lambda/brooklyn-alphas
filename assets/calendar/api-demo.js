@@ -6,6 +6,7 @@
 // answers with. The Results tab shows sample Instagram and Threads numbers.
 
 import { safeFileName } from './api-live.js';
+import { oneLine, eventDateOk } from './data.js';
 
 const KEY = 'gilcal-demo:v2';
 const ROLE_KEY = 'gilcal-demo:role';
@@ -118,10 +119,9 @@ function seedEvents(state) {
 // Returns the event's fields, tidied.
 function cleanEvent(e) {
   if (!e || typeof e !== 'object') throw new Error('Fill in the event form.');
-  const text = (v) => String(v ?? '').trim().replace(/\s+/g, ' ');
   const date = String(e.date ?? '').trim();
   const realDate = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d); if (!m) return false; const x = new Date(+m[1], +m[2] - 1, +m[3]); return x.getMonth() === +m[2] - 1 && x.getDate() === +m[3]; };
-  if (date && !realDate(date)) throw new Error('Use a real date for the event.');
+  if (date && (!realDate(date) || !eventDateOk(date, todayISO()))) throw new Error('Use a real date for the event.');
   const time = (v) => {
     const t = String(v ?? '').trim();
     if (!t) return '';
@@ -130,7 +130,7 @@ function cleanEvent(e) {
     return `${m[1].padStart(2, '0')}:${m[2]}`;
   };
   const startTime = time(e.startTime), endTime = time(e.endTime);
-  const title = text(e.title), location = text(e.location), committee = text(e.committee), contactName = text(e.contactName);
+  const title = oneLine(e.title), location = oneLine(e.location), committee = oneLine(e.committee), contactName = oneLine(e.contactName);
   const details = String(e.details ?? '').trim(), link = String(e.link ?? '').trim();
   const coverage = !!e.coverage;
   const coverageKinds = coverage && Array.isArray(e.coverageKinds) ? [...new Set(e.coverageKinds.map(String))] : [];

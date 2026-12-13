@@ -179,6 +179,8 @@ assert.equal(await media.page.locator('[data-act="add-event"]').count(), 0, 'no 
 assert.equal(await media.page.locator('.cat-toggle.ev').count(), 0, 'no Events filter');
 assert.equal(await media.page.locator('#gc-work').isHidden(), true, 'no work lists');
 assert.equal(await media.page.locator('#gc-desk-cover').count(), 0, 'no coverage line on the Desk');
+assert.equal(await media.page.getAttribute('#gc-q', 'placeholder'), 'Search posts', 'the search box names posts only');
+assert.equal(await media.page.getAttribute('#gc-cats', 'aria-label'), 'Show categories', 'and so does the filter group');
 assert.doesNotMatch(await media.page.textContent('#gc-toast'), /could not load/i, 'and no complaint about it');
 await media.page.locator('.tab', { hasText: 'How it works' }).click();
 await media.page.waitForSelector('.guide');
@@ -194,6 +196,8 @@ await media.page.locator('.tab', { hasText: 'Calendar' }).click();
 assert.match(await media.page.locator('.cat-toggle.ev').innerText(), /Events\s*0/);
 assert.match(await media.page.textContent('#gc-desk-cover'), /No upcoming events are waiting on coverage\./);
 assert.equal(await media.page.locator('#gc-work').isHidden(), false, 'the media team gets its work lists');
+assert.equal(await media.page.getAttribute('#gc-q', 'placeholder'), 'Search posts and events');
+assert.equal(await media.page.getAttribute('#gc-cats', 'aria-label'), 'Show categories and events');
 assert.deepEqual((await ask(visitor.page, [['GET', 'cal_events?select=*'], ['GET', 'cal_assignments?select=*']])).map((r) => [r.status, Array.isArray(r.body)]),
   [[403, false], [403, false]], 'a visitor who asks the Data API directly reads neither table');
 
@@ -237,6 +241,49 @@ assert.match(socialRow, /Example Hall, Brooklyn/);
 assert.match(socialRow, /Needs coverage/);
 assert.match(await media.page.textContent('#gc-desk-cover'), /1 event needs coverage/);
 await shot(media.page, 'events-month');
+
+step('in a second tab, what another login changed arrives without a reload: someone new to assign, and an event that is gone');
+{
+  // Two events and a Brother on the media committee, written straight to the database the way
+  // another media team login's page would have them written. All three are gone again at the end.
+  for (const title of ['Second tab event', 'Removed elsewhere']) {
+    await server.sql(`insert into public.cal_events (date, title, committee, contact_name) values ($1, $2, 'Education', 'Eugene Aiken')`, [nyDate(5), title]);
+  }
+  const tab = await media.ctx.newPage();
+  tab.on('pageerror', (e) => errors.push(`second tab: ${e.message}`));
+  await tab.route(/fonts\.googleapis\.com|fonts\.gstatic\.com|googletagmanager\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+  await tab.goto(`${server.origin}/calendar.html`);
+  await ready(tab);
+  await tab.locator('.tab', { hasText: 'Agenda' }).click();
+  await tab.locator('#gc-view .row', { hasText: 'Second tab event' }).click();
+  await tab.waitForSelector('#gc-drawer:not([hidden]) #gc-assign-who');
+  const people = () => tab.locator('#gc-assign-who option').allTextContents();
+  assert.deepEqual(await people(), ['Choose someone', 'Eugene Aiken']);
+  await server.sql(`insert into public.cal_members (display_name, committee, media) values ('Marcus Reed', 'Media', true)`);
+  // The page refreshes itself quietly when its tab gets the focus back, at most every 30 seconds.
+  // This tab's clock is moved a minute on, so the refresh runs now.
+  await tab.clock.setFixedTime(new Date(Date.now() + 60000));
+  await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await tab.waitForFunction(() => [...document.querySelectorAll('#gc-assign-who option')].some((o) => /Marcus Reed/.test(o.textContent)));
+  assert.deepEqual(await people(), ['Choose someone', 'Eugene Aiken', 'Marcus Reed (no email on file)'], 'the open panel lists him, with no reload');
+  await tab.keyboard.press('Escape');
+  await closed(tab);
+
+  // The other event is removed elsewhere while its panel is open here. Assign says so, and the
+  // page stops showing it.
+  await tab.locator('#gc-view .row', { hasText: 'Removed elsewhere' }).click();
+  await tab.waitForSelector('#gc-drawer:not([hidden]) #gc-assign-who');
+  await tab.selectOption('#gc-assign-who', { label: 'Eugene Aiken' });
+  await server.sql(`delete from public.cal_events where title = 'Removed elsewhere'`);
+  await D(tab).getByRole('button', { name: 'Assign', exact: true }).click();
+  await toast(tab, /That event no longer exists\./);
+  await closed(tab);
+  assert.equal(await tab.locator('#gc-view .row', { hasText: 'Removed elsewhere' }).count(), 0, 'its row is gone too');
+  assert.equal(await tab.locator('#gc-view .row', { hasText: 'Second tab event' }).count(), 1, 'and nothing else went with it');
+  await tab.close();
+  await server.sql(`delete from public.cal_events where title = 'Second tab event'`);
+  await server.sql(`delete from public.cal_members where display_name = 'Marcus Reed'`);
+}
 
 // ------------------------------------------------------------------ a brother: view only
 step('a brother joins on his phone with the chapter code and can only view');
@@ -304,7 +351,7 @@ await media.page.waitForSelector('.person:has-text("Jean Louis")');
 await media.page.locator('.person', { hasText: 'Jean Louis' }).getByRole('button', { name: 'Make chair' }).click();
 await media.page.selectOption('.person select', 'Education');
 await media.page.locator('.person', { hasText: 'Jean Louis' }).getByRole('button', { name: 'Make chair' }).click();
-await toast(media.page, /Jean Louis can now send requests for Education/);
+await toast(media.page, /Jean Louis can now send requests and add events for Education\./);
 assert.deepEqual(await one(`select chair, committee from public.cal_members where display_name = 'Jean Louis'`), { chair: true, committee: 'Education' });
 await media.page.waitForSelector('.person:has-text("Jean Louis") .pill:has-text("Chair")');
 await shot(media.page, 'access');

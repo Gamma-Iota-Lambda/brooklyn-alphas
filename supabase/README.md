@@ -79,16 +79,18 @@ Later:
 The fifteenth migration, `migrations/20261213000100_calendar_events.sql`, adds all of this. A project that went live before it runs it once; the steps are below.
 
 - **Events.** An event is something the chapter is doing: a date, a start and end time and a place when they are known, the committee, details, and a link. Committee chairs and the media team add events with Add event, and an event shows on the calendar right away, with no review. It sits on the month grid, the day list, and the Agenda beside the posts, marked with a diamond in place of a category dot. An event is not a post: to get something posted, a chair still sends a request.
-- **Who changes them.** A chair changes and deletes the events he added. The media team changes and deletes any event. A chair's event starts today or later, and he can have 40 upcoming events on the calendar at a time.
-- **Coverage.** Whoever adds an event can tick "We need the media committee to shoot this event", choose photos, video, or both, and say what to capture. The event shows Needs coverage until someone is assigned to it, then Covered. The Needs coverage list, beside the filters for the media committee and on the media team's Desk, shows the upcoming events still waiting.
+- **Who changes them.** A chair changes and deletes the events he added. The media team changes and deletes any event. A chair's event starts today or later, and he can have 40 upcoming events on the calendar at a time. No event can be dated before 2000 or more than five years from today.
+- **Coverage.** Whoever adds an event can tick "We need the media committee to shoot this event", choose photos, video, or both, and say what to capture. An upcoming event shows Needs coverage until someone is assigned to it, then Covered. An event that is over no longer says it needs coverage: it shows Covered if someone had it, and nothing otherwise. The Needs coverage list, beside the filters for the media committee and on the media team's Desk, shows the upcoming events still waiting.
 - **Assignments.** In a post's or an event's panel, the media team picks a person, adds a short note if it wants, and chooses Assign. The people it can pick are the media team's own logins and the Brothers on the media committee. More than one person can be on the same post or event. Everyone who is signed in sees who has what. Assigned to me, beside the filters, lists what a person has, and the same list sits in the side panel.
 - **In the database.** Events are in `cal_events` and assignments in `cal_assignments`. Everyone who is signed in reads both. No one writes to either table directly, the media team included: every change goes through a function that checks who is asking (`cal_save_event`, `cal_delete_event`, `cal_set_media`, `cal_assign`, `cal_unassign`). An event and an assignment point at a Brother's sign-in record, which stays when he changes phones, and the names are copied onto the rows, so they still read right after he is removed.
 
 Three emails go with it. They use the same Resend key and sender as request emails, so they are off until `setup/2-request-emails.sql` has run, and an email that fails never stops the save.
 
-- **Coverage needed** goes to everyone with a media team login when an event is added that needs coverage, or when a change to an event asks for it. It gives the event, when and where it is, what is needed, the notes, and a link to the Agenda. A media team member who adds the event himself isn't emailed about it.
+- **Coverage needed** goes to everyone with a media team login when an event is added that needs coverage, or when a change to an event asks for it. It goes out at most once in 24 hours for each event, so turning coverage off and on again the same day sends nothing new, and it never goes out for an event whose date has passed. It gives the event, when and where it is, what is needed, the notes, and a link to the Agenda. A media team member who adds the event himself isn't emailed about it.
 - **Assigned to you** goes to the person a post or an event is assigned to, when the calendar knows his address. For a media team login that is the login's email. For a Brother it is the email on his Brother directory record, and only when that record is linked to his sign-in (he claimed it under My record, or the media team linked it under Manage). With no address he is assigned all the same, the page says "No email on file, so let him know", and Manage access shows "no email on file" beside him. No one is emailed about what he assigns to himself.
 - **Changed** and **Cancelled** go to the people assigned to an event when its date, time, or place changes, or when it comes off the calendar. The person who made the change isn't emailed, and an event whose date has passed sends nothing.
+
+Notes and details can run over several lines. In an email every line after the first starts with two spaces, so nothing a person typed can pass for one of the email's own lines.
 
 Setup, once, on a project that is already live:
 
@@ -292,7 +294,7 @@ From the repository root:
 ```bash
 npm install --no-save @electric-sql/pglite@0.5.8 playwright@1.56.0
 npx playwright install chromium        # once
-node --test "tests/calendar/*.test.mjs"  # 170 tests: access rules, sign-in, chairs, requests, files, review, upgrading, emails, events, coverage, assignments, results, the Edge Functions, the Results account states, the directory, the photo drop, and the site's menus
+node --test "tests/calendar/*.test.mjs"  # 190 tests: access rules, sign-in, chairs, requests, files, review, upgrading, emails, events, coverage, assignments, results, the Edge Functions, the Results account states, the directory, the photo drop, and the site's menus
 node tests/calendar/demo-smoke.mjs     # the demo in a real browser, at desktop and phone widths
 node tests/calendar/live-smoke.mjs     # live mode against a local stand-in for Supabase, before and after the events migration
 node tests/calendar/photo-drop-smoke.mjs  # the School Daze photo drop: a guest, an organizer, the slideshow, and a video from the committee

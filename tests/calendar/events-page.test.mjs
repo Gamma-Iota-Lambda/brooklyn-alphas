@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { createDb } from './harness.mjs';
-import { COVERAGE } from '../../assets/calendar/data.js';
+import { COVERAGE, oneLine, eventDateOk } from '../../assets/calendar/data.js';
 import { LiveApi } from '../../assets/calendar/api-live.js';
 import { DemoApi } from '../../assets/calendar/api-demo.js';
 
@@ -19,6 +19,9 @@ const NOT_A_CHAIR = 'Events are added by committee chairs and the media team. As
 const STAFF_ONLY = 'Only the media team can do that.';
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
+// Five years from today, give or take some days. The database counts today in New York and the
+// demo on this machine's clock, so the tests stay two days clear of the line.
+const inFiveYears = (n) => { const d = new Date(); d.setFullYear(d.getFullYear() + 5); d.setDate(d.getDate() + n); return iso(d); };
 const keys = (o) => Object.keys(o).sort();
 
 // An event as the page's form sends it.
@@ -186,22 +189,64 @@ test('an event, an assignment, and the people read the same from the demo and fr
   assert.deepEqual(keys(d.members[0]), keys(l.members[0]));
 });
 
+test('the demo and the database tidy what is typed the same way', async () => {
+  const NBSP = ' ', ZW = '​';
+  for (const [name, side] of sides) {
+    const { api, as, x } = side;
+    as('staff');
+    // One-line fields lose characters that take no room, and a no-break space becomes a plain
+    // one. Details and the note lose spaces and line breaks at both ends, and keep the ones inside.
+    const e = await api.saveEvent(event({
+      title: `Wine${NBSP}and${ZW} Chill${NBSP}`, location: `﻿Example${NBSP}${NBSP}Hall `, committee: `Social${NBSP}& Fundraising`, contactName: `Fa${ZW}rid Adenuga`,
+      date: inFiveYears(-2), details: ' \n The December social.\nBring a toy. \n\n', coverage: true, coverageKinds: ['photo'], coverageNote: '\n\n The toast.\n '
+    }));
+    assert.deepEqual([e.title, e.location, e.committee, e.contactName, e.details, e.coverageNote, e.date],
+      ['Wine and Chill', 'Example Hall', 'Social & Fundraising', 'Farid Adenuga', 'The December social.\nBring a toy.', 'The toast.', inFiveYears(-2)], name);
+    assert.deepEqual(keys(e).filter((k) => /asked/i.test(k)), [], `${name}: when the media team was emailed is not something the page is handed`);
+    const blank = await api.saveEvent(event({ details: ' \n ', coverage: true, coverageKinds: ['photo'], coverageNote: ' \n\n ' }), { id: e.id });
+    assert.deepEqual([blank.details, blank.coverageNote], ['', ''], `${name}: text that is only spaces and line breaks is no text`);
+    // The note on an assignment, the same.
+    const first = await api.assign({ kind: 'event', id: e.id, personKind: 'member', personId: x.marked, note: ' \n Arrive early.\nUse the side door. \n' });
+    assert.equal(first.assignment.note, 'Arrive early.\nUse the side door.', name);
+    const second = await api.assign({ kind: 'event', id: e.id, personKind: 'staff', personId: x.staff, note: ' \n\n ' });
+    assert.equal(second.assignment.note, '', name);
+    await api.deleteEvent(e.id);
+  }
+  // The form checks with the same two rules before it sends anything.
+  assert.equal(oneLine(`﻿ Wine${NBSP}and${ZW}  Chill${NBSP}`), 'Wine and Chill');
+  assert.equal(oneLine(ZW.repeat(3)), '');
+  assert.deepEqual(['1999-12-31', '2000-01-01', '2031-10-13', '2031-10-14'].map((d) => eventDateOk(d, '2026-10-13')), [false, true, true, false]);
+  assert.deepEqual(['2033-02-28', '2033-03-01'].map((d) => eventDateOk(d, '2028-02-29')), [true, false], 'five years after February 29 is February 28, as the database counts it');
+  const app = readFileSync(new URL('../../assets/calendar/app.js', import.meta.url), 'utf8');
+  assert.match(app, /!eventDateOk\(d\.date, todayISO\(\)\)\)\) return formError\('Use a real date for the event\.', 'e-date'\)/, 'the form refuses such a date in the same words');
+  assert.equal((app.match(/oneLine\(fd\.get\('e-(title|location|committee|name)'\)\)/g) || []).length, 4, 'and tidies its four one-line fields');
+});
+
 test('the demo refuses what the database refuses, in the same words', async () => {
   const long = (n) => 'x'.repeat(n);
   const form = (over, message) => [message, 'staff', (api) => api.saveEvent(event(over)), message];
   const cases = [
     // The event form, in the order the checks run.
     form({ date: '2027-02-30' }, 'Use a real date for the event.'),
+    form({ date: '0001-01-01' }, 'Use a real date for the event.'),
+    form({ date: '1999-12-31' }, 'Use a real date for the event.'),
+    form({ date: inFiveYears(2) }, 'Use a real date for the event.'),
+    form({ date: '9999-12-31' }, 'Use a real date for the event.'),
     form({ startTime: '25:00' }, 'Use real times, like 7:00 PM.'),
     form({ endTime: '9pm' }, 'Use real times, like 7:00 PM.'),
     form({ title: 'ab' }, "Add the event's name."),
+    form({ title: '\u200b\u200b\u200b' }, "Add the event's name."),
+    form({ title: 'ab\u00a0' }, "Add the event's name."),
+    form({ title: 'a\u200c\u200d\u2060\ufeffb' }, "Add the event's name."),
     form({ title: long(121) }, 'Keep the event name under 120 characters.'),
     form({ date: '' }, 'Choose a date.'),
     form({ startTime: '' }, 'Add a start time, or clear the end time.'),
     form({ location: long(161) }, 'Keep the place under 160 characters.'),
     form({ committee: '' }, 'Choose the committee.'),
+    form({ committee: '\u200b\u00a0' }, 'Choose the committee.'),
     form({ committee: long(61) }, 'Keep the committee name under 60 characters.'),
     form({ contactName: ' ' }, 'Add your name.'),
+    form({ contactName: '\u00a0\u202f\u200b' }, 'Add your name.'),
     form({ contactName: long(81) }, 'Keep your name under 80 characters.'),
     form({ details: long(2001) }, 'Keep the details under 2,000 characters.'),
     form({ link: 'ftp://example.org/flyer' }, 'Links need to start with https://.'),
@@ -216,6 +261,7 @@ test('the demo refuses what the database refuses, in the same words', async () =
     ['a Brother removes an event', 'member', (api, x) => api.deleteEvent(x.staffEvent), NOT_A_CHAIR],
     ["a chair changes the media team's event", 'chair', (api, x) => api.saveEvent(event(), { id: x.staffEvent }), 'You can change only the events you added.'],
     ["a chair removes the media team's event", 'chair', (api, x) => api.deleteEvent(x.staffEvent), 'You can remove only the events you added.'],
+    ['a chair adds an event on a day no one would mean', 'chair', (api) => api.saveEvent(event({ date: '1999-12-31' })), 'Use a real date for the event.'],
     ['a chair adds an event on a day that has passed', 'chair', (api) => api.saveEvent(event({ date: inDays(-3) })), 'That date has passed. Choose today or a later date.'],
     ['a chair moves his event to a day that has passed', 'chair', (api, x) => api.saveEvent(event({ date: inDays(-3) }), { id: x.chairEvent }), 'That date has passed. Choose today or a later date.'],
     ['a change to an event that is gone', 'staff', (api, x) => api.saveEvent(event(), { id: x.missing }), 'That event no longer exists.'],
