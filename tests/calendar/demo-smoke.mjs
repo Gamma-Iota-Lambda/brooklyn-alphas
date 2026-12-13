@@ -1,4 +1,5 @@
-// Demo mode in a real browser: every role, the drawers, writes, exports, and phone layout.
+// Demo mode in a real browser: every role, the drawers, writes, exports, and phone layout,
+// with events, coverage requests, and assignments.
 // The page runs on sample data in the browser (assets/calendar/api-demo.js); no database needed.
 //
 //   npm install --no-save playwright@1.56.0
@@ -19,13 +20,17 @@ const step = (s) => console.log('·', s);
 const shot = async (page, name, opts = {}) => { if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `${SHOTS}/demo-${name}.png`, ...opts }); } };
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
+// The sample calendar is the 2026-2027 year, so the page's clock is set inside it.
+const TODAY = '2026-10-13T16:00:00Z'; // noon in New York, two days before the sample calendar's first post
+const inDays = (n) => { const d = new Date(TODAY); d.setDate(d.getDate() + n); return iso(d); };
+const longDay = (n) => { const d = new Date(TODAY); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'America/New_York' }); };
 
 const browser = await chromium.launch();
 const errors = [];
 async function open(viewport) {
   const ctx = await browser.newContext({ viewport, timezoneId: 'America/New_York', acceptDownloads: true });
   const page = await ctx.newPage();
+  await page.clock.setFixedTime(new Date(TODAY));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.route(/fonts\.googleapis\.com|fonts\.gstatic\.com|googletagmanager\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
@@ -34,6 +39,11 @@ async function open(viewport) {
   return { ctx, page };
 }
 const toastText = async (page) => { await page.waitForSelector('#gc-toast:not([hidden])'); return page.textContent('#gc-toast'); };
+// Waits for the toast to say this, since the toast from the step before may still be showing.
+const toastSays = async (page, text) => {
+  await page.waitForFunction((t) => { const el = document.querySelector('#gc-toast'); return el && !el.hidden && el.textContent.includes(t); }, text);
+  return page.textContent('#gc-toast');
+};
 const drawer = (page) => page.locator('#gc-drawer');
 
 // ------------------------------------------------------------------ desktop, media team
@@ -79,10 +89,114 @@ const drawer = (page) => page.locator('#gc-drawer');
   await drawer(page).getByRole('button', { name: 'Add to calendar' }).click();
   assert.match(await toastText(page), /Post added/);
 
-  step('agenda shows it, and both exports download');
+  step('add an event that needs photos and video, and find it on its day');
+  await page.locator('.tab', { hasText: 'Calendar' }).click();
+  await page.locator('#gc-actions').getByRole('button', { name: 'Add event' }).click();
+  await page.waitForSelector('#e-title');
+  await drawer(page).getByRole('button', { name: 'Add event' }).click();
+  assert.equal(await page.textContent('#gc-form-err'), "Add the event's name.");
+  await page.fill('#e-title', 'Smoke test event');
+  await page.fill('#e-date', inDays(4));
+  await page.fill('#e-end', '21:00');
+  await drawer(page).getByRole('button', { name: 'Add event' }).click();
+  assert.equal(await page.textContent('#gc-form-err'), 'Add a start time, or clear the end time.');
+  await page.fill('#e-start', '18:30');
+  await page.fill('#e-location', 'Example Hall, Brooklyn');
+  await page.selectOption('#e-committee', 'Education');
+  await page.fill('#e-name', 'Example Staffer');
+  assert.equal(await page.locator('#gc-coverage-box').isVisible(), false, 'coverage questions wait for the tick');
+  await page.check('#e-coverage');
+  await drawer(page).getByRole('button', { name: 'Add event' }).click();
+  assert.equal(await page.textContent('#gc-form-err'), 'Choose what you need: photos, video, or both.');
+  await page.check('input[name="e-kinds"][value="photo"]');
+  await page.check('input[name="e-kinds"][value="video"]');
+  await page.fill('#e-note', 'Example note: the awards and a group photo.');
+  await shot(page, 'flow-event-form');
+  await drawer(page).getByRole('button', { name: 'Add event' }).click();
+  assert.equal(await toastSays(page, 'Event added'), 'Event added. The media team will hear that it needs coverage.');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+  const eventChip = () => page.locator('.chip.ev', { hasText: 'Smoke test event' });
+  assert.equal(await eventChip().count(), 1, 'the event sits on the month grid, marked as an event');
+  assert.equal(await eventChip().locator('.cam').count(), 1, 'its chip carries the camera');
+  assert.match(await page.textContent('#gc-daypanel h3'), new RegExp(longDay(4)));
+  const dayRow = await page.locator('#gc-daypanel .row', { hasText: 'Smoke test event' }).innerText();
+  assert.match(dayRow, /Event/);
+  assert.match(dayRow, /6:30 PM to 9:00 PM/);
+  assert.match(dayRow, /Example Hall, Brooklyn/);
+  assert.match(dayRow, /Needs coverage/);
+  assert.match(await page.locator('.cat-toggle.ev').innerText(), /Events\s*4/, 'the Events toggle counts it');
+  await shot(page, 'flow-calendar-events', { fullPage: true });
+
+  step('open the event, assign coverage, and see it Covered');
+  await eventChip().click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) #gc-assign');
+  assert.match(await drawer(page).locator('.tags').textContent(), /Event.*Needs coverage/s);
+  assert.match(await drawer(page).innerText(), /Education asked the media committee for photos and video\./);
+  await drawer(page).getByRole('button', { name: 'Assign', exact: true }).click();
+  assert.equal(await toastSays(page, 'Choose someone'), 'Choose someone to assign.');
+  await page.selectOption('#gc-assign-who', { label: 'Example Videographer (no email on file)' });
+  await drawer(page).getByRole('button', { name: 'Assign', exact: true }).click();
+  assert.equal(await toastSays(page, 'Example Videographer'), 'Assigned to Example Videographer. No email on file, so let him know.');
+  await page.selectOption('#gc-assign-who', { label: 'Example Photographer' });
+  await page.fill('#gc-assign-note', 'Example note: arrive early.');
+  await drawer(page).getByRole('button', { name: 'Assign', exact: true }).click();
+  assert.equal(await toastSays(page, 'Example Photographer'), 'Assigned to Example Photographer. He gets an email.');
+  assert.match(await drawer(page).locator('.tags').textContent(), /Covered/);
+  assert.equal(await drawer(page).locator('.assignee').count(), 2, 'more than one person can have it');
+  await shot(page, 'flow-event-drawer');
+  await drawer(page).getByRole('button', { name: 'Remove Example Videographer' }).click();
+  assert.equal(await toastSays(page, 'no longer'), 'Example Videographer no longer has this one.');
+  assert.equal(await drawer(page).locator('.assignee').count(), 1);
+  assert.match(await drawer(page).locator('.assignee').innerText(), /Example Photographer\s+Example note: arrive early\./);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+  assert.equal(await page.locator('.chip.ev.needs', { hasText: 'Smoke test event' }).count(), 0, 'the chip stops asking');
+
+  step('assign a post, and see who has it');
+  await page.locator('.chip', { hasText: 'GIL brothers in NYACOA' }).click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) #gc-assign');
+  assert.match(await drawer(page).locator('.assignee').innerText(), /Media team \(demo\)\s+Assigned to you/i);
+  await page.selectOption('#gc-assign-who', { label: 'Example Designer' });
+  await drawer(page).getByRole('button', { name: 'Assign', exact: true }).click();
+  assert.equal(await toastSays(page, 'Example Designer'), 'Assigned to Example Designer. He gets an email.');
+  assert.equal(await drawer(page).locator('.assignee').count(), 2);
+  await drawer(page).getByRole('button', { name: 'Edit' }).click();
+  await drawer(page).getByRole('button', { name: 'Save changes' }).click();
+  await toastSays(page, 'Post saved');
+  assert.equal(await drawer(page).locator('.assignee').count(), 2, 'saving the post leaves its assignments alone');
+  await shot(page, 'flow-post-assigned');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+  assert.match(await page.textContent('#gc-mine'), /GIL brothers in NYACOA leadership, confirmed/, 'the rail lists what the media team login has');
+
+  step('Needs coverage lists an event until someone has it');
+  assert.equal(await page.locator('#gc-req-badge').textContent(), '1', 'coverage does not count as a request');
+  assert.match(await page.textContent('#gc-desk-cover'), /1 event needs coverage/);
+  await page.locator('#gc-desk-cover button').click();
+  await page.waitForSelector('.agendabar');
+  assert.equal(await page.getAttribute('#gc-work [data-work="cover"]', 'aria-pressed'), 'true');
+  assert.match(await page.textContent('#gc-view h2'), /Needs coverage/);
+  assert.equal(await page.locator('#gc-view .row').count(), 1);
+  assert.equal(await page.locator('.cat-toggle').first().isDisabled(), true, 'a work list sets the category filters aside');
+  await shot(page, 'flow-needs-coverage');
+  await page.locator('#gc-view .row', { hasText: 'Example: Alpha Academy campus visit' }).click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) #gc-assign');
+  await page.selectOption('#gc-assign-who', { label: 'Example Photographer' });
+  await drawer(page).getByRole('button', { name: 'Assign', exact: true }).click();
+  await toastSays(page, 'Assigned to Example Photographer');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+  assert.equal(await page.locator('#gc-view .row').count(), 0, 'it leaves the list once someone has it');
+  assert.match(await page.textContent('#gc-view'), /Nothing needs coverage/);
+  assert.match(await page.textContent('#gc-desk-cover'), /No upcoming events are waiting on coverage\./);
+  await page.locator('#gc-work [data-work="cover"]').click();
+  assert.equal(await page.getAttribute('#gc-work [data-work="cover"]', 'aria-pressed'), 'false');
+
+  step('agenda shows posts and events, and both exports download');
   await page.locator('.tab', { hasText: 'Agenda' }).click();
   await page.waitForSelector('.agendabar');
   assert.ok(await page.locator('.row', { hasText: 'Smoke test post' }).count() === 1);
+  assert.match(await page.locator('.row', { hasText: 'Smoke test event' }).innerText(), /Event[\s\S]*Assigned to Example Photographer[\s\S]*Covered/);
   const rows = await page.locator('#gc-view .row').count();
   const [csvDl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Spreadsheet' }).click()]);
   assert.equal(csvDl.suggestedFilename(), 'gil-content-calendar.csv');
@@ -90,6 +204,11 @@ const drawer = (page) => page.locator('#gc-drawer');
   assert.ok(csv.startsWith('﻿Date,Title,Category'));
   assert.equal(csv.trim().split('\r\n').length, rows + 1, 'one CSV row per agenda row');
   assert.match(csv, /Smoke test post/);
+  assert.match(csv.split('\r\n')[0], /,Time,Place,Coverage,Assigned to$/, 'the new columns sit at the end');
+  const eventLine = csv.split('\r\n').find((l) => l.includes('Smoke test event'));
+  assert.ok(eventLine.startsWith(`${inDays(4)},Smoke test event,Event,`), 'an event is a row with Event as its category');
+  assert.match(eventLine, /6:30 PM to 9:00 PM,"Example Hall, Brooklyn",/);
+  assert.match(eventLine, /Example Photographer$/);
   const [icsDl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Calendar file' }).click()]);
   const ics = readFileSync(await icsDl.path(), 'utf8');
   assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\n'));
@@ -97,6 +216,11 @@ const drawer = (page) => page.locator('#gc-drawer');
   for (const line of ics.split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75, `ICS line too long: ${line}`);
   assert.match(ics, /SUMMARY:Smoke test post/);
   assert.match(ics, /URL:https:\/\/gil1906.org\/rsvp/);
+  const vevent = ics.split('BEGIN:VEVENT').find((v) => v.includes('SUMMARY:Smoke test event'));
+  const stamp = inDays(4).replace(/-/g, '');
+  assert.match(vevent, new RegExp(`DTSTART:${stamp}T183000\r\n`), 'an event with a start time is a timed entry');
+  assert.match(vevent, new RegExp(`DTEND:${stamp}T210000\r\n`));
+  assert.match(vevent, /LOCATION:Example Hall\\, Brooklyn/);
 
   step('requests: approve the example request onto the calendar');
   await page.locator('.tab', { hasText: 'Requests' }).click();
@@ -157,6 +281,13 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.locator('.person', { hasText: 'Example Social Chair' }).getByRole('button', { name: 'Remove' }).click();
   assert.match(await toastText(page), /removed/);
   assert.equal(await page.locator('.person', { hasText: 'Example Social Chair' }).count(), 0);
+  await brotherRow().getByRole('button', { name: 'Add to media committee' }).click();
+  assert.equal(await toastSays(page, 'can now be assigned'), 'Example Brother can now be assigned posts and coverage.');
+  await page.waitForSelector('.person:has-text("Example Brother") .pill:has-text("Media committee")');
+  await shot(page, 'flow-access-media');
+  await brotherRow().getByRole('button', { name: 'Remove from media committee' }).click();
+  assert.equal(await toastSays(page, 'off the media committee'), 'Example Brother is off the media committee.');
+  assert.equal(await brotherRow().locator('.pill', { hasText: 'Media committee' }).count(), 0);
   await page.fill('#gc-new-code', 'abc');
   await drawer(page).getByRole('button', { name: 'Change code' }).click();
   assert.match(await page.textContent('#gc-code-err'), /at least 6/);
@@ -173,6 +304,24 @@ const drawer = (page) => page.locator('#gc-drawer');
   assert.equal(await page.locator('#gc-actions').getByRole('button', { name: 'Request a post' }).count(), 0);
   assert.match(await page.textContent('#gc-rail'), /Requests come from committee chairs/);
   assert.equal(await page.locator('[data-act="add-post"]').count(), 0, 'brothers cannot add posts');
+
+  step('a Brother sees the event and who has it, with nothing to add or assign');
+  assert.equal(await page.locator('[data-act="add-event"]').count(), 0, 'Brothers cannot add events');
+  assert.equal(await page.locator('#gc-work').isHidden(), true, 'no work lists for a Brother with nothing assigned');
+  await page.locator('.tab', { hasText: 'Agenda' }).click();
+  await page.waitForSelector('.agendabar');
+  await page.locator('#gc-view .row', { hasText: 'Smoke test event' }).click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) .dhead');
+  assert.match(await drawer(page).locator('.tags').textContent(), /Covered/);
+  assert.match(await drawer(page).innerText(), /Example Hall, Brooklyn/);
+  assert.match(await drawer(page).locator('.assignee').innerText(), /Example Photographer/);
+  assert.equal(await drawer(page).locator('#gc-assign, [data-act="assign"], [data-act="unassign"], [data-act="edit-event"]').count(), 0);
+  await page.keyboard.press('Escape');
+  await page.locator('#gc-view .row', { hasText: 'GIL brothers in NYACOA leadership, confirmed' }).click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) .dhead');
+  assert.equal(await drawer(page).locator('.assignee').count(), 2, 'he sees who has a post');
+  assert.equal(await drawer(page).locator('#gc-assign, [data-act="assign"], [data-act="unassign"]').count(), 0);
+  await page.keyboard.press('Escape');
 
   step('view as a chair: request a post with files, and edit it');
   await page.locator('.demo .seg', { hasText: 'Chair' }).click();
@@ -213,6 +362,71 @@ const drawer = (page) => page.locator('#gc-drawer');
   await drawer(page).getByRole('button', { name: 'Update request' }).click();
   assert.match(await toastText(page), /Request updated/);
   await shot(page, 'flow-requests-chair');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+
+  step("a chair adds his committee's event with coverage, and cannot change someone else's");
+  await page.locator('#gc-actions').getByRole('button', { name: 'Add event' }).click();
+  await page.waitForSelector('#e-title');
+  assert.equal(await page.inputValue('#e-committee'), 'Education');
+  assert.equal(await page.inputValue('#e-name'), 'Example Chair');
+  await page.fill('#e-title', 'Smoke test chair event');
+  await page.fill('#e-date', inDays(-1));
+  await drawer(page).getByRole('button', { name: 'Add event' }).click();
+  assert.equal(await page.textContent('#gc-form-err'), 'That date has passed. Choose today or a later date.');
+  await page.fill('#e-date', inDays(6));
+  await page.check('#e-coverage');
+  await page.check('input[name="e-kinds"][value="photo"]');
+  await drawer(page).getByRole('button', { name: 'Add event' }).click();
+  assert.equal(await toastSays(page, 'Event added'), 'Event added. The media team will hear that it needs coverage.');
+  await page.waitForSelector('#gc-view .monthbar');
+  assert.equal(await page.locator('.tab[aria-selected="true"]').textContent(), 'Calendar', 'a new event shows on the calendar');
+  await page.locator('.chip.ev', { hasText: 'Smoke test chair event' }).click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) .dhead');
+  assert.match(await drawer(page).locator('.tags').textContent(), /Needs coverage/);
+  assert.equal(await drawer(page).locator('#gc-assign, [data-act="assign"]').count(), 0, 'a chair asks, the media team assigns');
+  await drawer(page).getByRole('button', { name: 'Edit' }).click();
+  await page.fill('#e-title', 'Smoke test chair event, moved');
+  await page.fill('#e-date', inDays(7));
+  await drawer(page).getByRole('button', { name: 'Save changes' }).click();
+  await toastSays(page, 'Event saved');
+  assert.equal(await page.textContent('#gc-drawer-title'), 'Smoke test chair event, moved');
+  await drawer(page).getByRole('button', { name: 'Edit' }).click();
+  await drawer(page).getByRole('button', { name: 'Delete', exact: true }).click();
+  assert.match(await page.textContent('#gc-dfoot'), /Delete this event for everyone\?/);
+  await drawer(page).getByRole('button', { name: 'Keep it' }).click();
+  assert.equal(await page.inputValue('#e-title'), 'Smoke test chair event, moved');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+  await page.locator('.chip.ev', { hasText: 'Smoke test event' }).click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) .dhead');
+  assert.match(await drawer(page).innerText(), /Added by\s+Example Staffer/);
+  assert.equal(await drawer(page).locator('[data-act="edit-event"], [data-act="delete-event"]').count(), 0, 'no Edit on an event he did not add');
+  await page.keyboard.press('Escape');
+
+  step('view as a Brother on the media committee: what is assigned to him, and no media team powers');
+  await page.locator('.demo .seg', { hasText: 'Media committee' }).click();
+  await page.waitForFunction(() => /Example Photographer/.test(document.querySelector('.who')?.textContent || ''));
+  assert.equal(await page.locator('[data-act="add-post"], [data-act="add-event"], [data-act="access"]').count(), 0);
+  assert.equal(await page.locator('.tab[data-view="requests"]').isHidden(), true);
+  assert.equal(await page.locator('.tab[data-view="results"]').isHidden(), true);
+  assert.match(await page.textContent('#gc-mine'), /Smoke test event/);
+  assert.match(await page.locator('#gc-work [data-work="cover"]').innerText(), /Needs coverage\s*1/, 'he sees what still needs someone');
+  await page.locator('#gc-work [data-work="mine"]').click();
+  await page.locator('.tab', { hasText: 'Agenda' }).click();
+  await page.waitForSelector('.agendabar');
+  assert.match(await page.textContent('#gc-view h2'), /Assigned to you/);
+  const mine = await page.locator('#gc-view .row').count();
+  assert.equal(mine, 4, 'two sample assignments and the two made above');
+  assert.equal(await page.locator('#gc-view .row .yours').count(), mine, 'each row says it is his');
+  await shot(page, 'flow-assigned-to-me');
+  await page.locator('#gc-view .row', { hasText: 'Smoke test event' }).click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) .dhead');
+  assert.match(await drawer(page).locator('.assignee').innerText(), /Example Photographer\s+Assigned to you\s+Example note: arrive early\./i);
+  assert.equal(await drawer(page).locator('#gc-assign, [data-act="assign"], [data-act="unassign"], [data-act="edit-event"]').count(), 0);
+  await page.keyboard.press('Escape');
+  await page.locator('#gc-work [data-work="mine"]').click();
+  assert.equal(await page.getAttribute('#gc-work [data-work="mine"]', 'aria-pressed'), 'false');
 
   step('view as a visitor: only the sign-in prompt, then sign in as a brother');
   await page.locator('.demo .seg', { hasText: 'Visitor' }).click();
@@ -351,6 +565,39 @@ const drawer = (page) => page.locator('#gc-drawer');
   await shot(page, 'phone-post-drawer');
   await drawer(page).getByRole('button', { name: 'Close' }).last().click();
 
+  step('phone: the event form fits the screen');
+  await page.locator('#gc-actions').getByRole('button', { name: 'Add event' }).click();
+  await page.waitForSelector('#e-title');
+  await page.waitForTimeout(350); // let the slide-in finish
+  await page.fill('#e-title', 'Smoke test phone event');
+  await page.fill('#e-date', inDays(1));
+  await page.fill('#e-start', '10:00');
+  await page.selectOption('#e-committee', 'Education');
+  await page.fill('#e-name', 'Example Staffer');
+  await page.check('#e-coverage');
+  await page.check('input[name="e-kinds"][value="video"]');
+  const fit = await page.evaluate(() => {
+    const body = document.querySelector('#gc-drawer .dbody');
+    const edge = (id) => document.getElementById(id).getBoundingClientRect();
+    return {
+      page: document.documentElement.scrollWidth - window.innerWidth,
+      form: body.scrollWidth - body.clientWidth,
+      widest: Math.max(...[...body.querySelectorAll('input, select, textarea, .checks, .hint')].map((n) => n.getBoundingClientRect().right)),
+      timesShareARow: edge('e-start').top === edge('e-end').top,
+      dateAbove: edge('e-date').bottom <= edge('e-start').top
+    };
+  });
+  assert.equal(fit.page, 0, 'no sideways scroll on the page');
+  assert.equal(fit.form, 0, 'no sideways scroll in the form');
+  assert.ok(fit.widest <= 390, 'every control ends inside the screen');
+  assert.ok(fit.timesShareARow && fit.dateAbove, 'the date sits above the two times');
+  await shot(page, 'phone-event-form');
+  await drawer(page).getByRole('button', { name: 'Add event' }).click();
+  await toastSays(page, 'Event added');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+  assert.equal(await page.locator(`.cellhit[data-date="${inDays(1)}"] .pips i.ev`).count(), 1, "the day's pip for an event is its own shape");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll');
+
   step('phone: request form and sign-in drawer');
   await page.locator('.demo .seg', { hasText: 'Chair' }).click();
   await page.waitForFunction(() => /Example Chair/.test(document.querySelector('.who')?.textContent || ''));
@@ -381,7 +628,40 @@ const drawer = (page) => page.locator('#gc-drawer');
   await ctx.close();
 }
 
+// ------------------------------------------------------------------ a browser that used the demo before events
+{
+  const { ctx, page } = await open({ width: 1440, height: 900 });
+  step('demo state saved before the calendar had events still opens, and gains the sample events');
+  await page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem('gilcal-demo:v2'));
+    delete state.events;
+    delete state.assignments;
+    state.members = state.members.filter((m) => !m.media).map(({ media, hasEmail, ...m }) => m);
+    localStorage.setItem('gilcal-demo:v2', JSON.stringify(state));
+    localStorage.setItem('gilcal:cats', JSON.stringify(['chapter'])); // a category choice saved back then
+    localStorage.removeItem('gilcal:events');
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('#gc-view .monthbar');
+  assert.deepEqual(errors, [], 'no browser errors');
+  assert.equal(await page.getAttribute('.cat-toggle.ev', 'aria-pressed'), 'true', 'old category choices do not hide events');
+  assert.match(await page.locator('.cat-toggle.ev').innerText(), /Events\s*3/);
+  assert.equal(await page.locator('.chip.ev').count(), 3);
+  assert.equal(await page.locator('.chip:not(.ev)').evaluateAll((chips) => chips.every((c) => c.classList.contains('k-chapter'))), true, 'the saved category choice still holds');
+  await page.locator('.chip.ev').first().click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) #gc-assign');
+  await page.selectOption('#gc-assign-who', { label: 'Example Videographer (no email on file)' });
+  await drawer(page).getByRole('button', { name: 'Assign', exact: true }).click();
+  await toastSays(page, 'Assigned to Example Videographer');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Manage access' }).click();
+  await page.waitForSelector('.people');
+  assert.equal(await page.locator('.person .pill', { hasText: 'Media committee' }).count(), 2, 'the sample media committee joins the saved list');
+  assert.deepEqual(errors, [], 'no browser errors');
+  await ctx.close();
+}
+
 await browser.close();
 await server.close();
 if (errors.length) { console.error('Browser errors:\n' + errors.join('\n')); process.exit(1); }
-console.log('Demo mode passed: media team, chair, brother, and visitor at desktop and phone widths, and the Results tab.');
+console.log('Demo mode passed: media team, chair, media committee, brother, and visitor at desktop and phone widths, events with coverage and assignments, and the Results tab.');

@@ -1,8 +1,9 @@
-// Live mode: Supabase for sign-in, posts, requests, request files, and results.
+// Live mode: Supabase for sign-in, posts, events, assignments, requests, request files, and results.
 // Needs the project URL and publishable key in assets/calendar/config.js.
 // Brothers and chairs write through database functions; the media team edits posts directly under
-// row level security. Request files go to the private calendar-files storage bucket. Results come
-// from the tables the calendar-social Edge Function fills each night.
+// row level security. Events and assignments are read from their tables and written only through
+// database functions, for everyone. Request files go to the private calendar-files storage bucket.
+// Results come from the tables the calendar-social Edge Function fills each night.
 
 const PAGE = 1000;
 const BUCKET = 'calendar-files';
@@ -78,6 +79,38 @@ export function rowToRequest(r) {
   };
 }
 
+// Events: the database keeps times as HH:MM:SS; the page uses HH:MM, or '' for none.
+const hhmm = (t) => (/^\d{2}:\d{2}/.test(String(t || '')) ? String(t).slice(0, 5) : '');
+
+export function rowToEvent(r) {
+  return {
+    id: r.id, date: r.date, startTime: hhmm(r.start_time), endTime: hhmm(r.end_time), title: r.title,
+    location: r.location || '', committee: r.committee || '', details: r.details || '', link: r.link || '',
+    coverage: !!r.coverage, coverageKinds: Array.isArray(r.coverage_kinds) ? r.coverage_kinds : [],
+    coverageNote: r.coverage_note || '', contactName: r.contact_name || '', memberId: r.member_id || '',
+    createdAt: r.created_at || '', updatedAt: r.updated_at || ''
+  };
+}
+
+// What cal_save_event reads. Empty text goes as null, and so does a time that was left blank.
+function eventToJson(e) {
+  return {
+    title: e.title, date: e.date, start_time: nn(e.startTime), end_time: nn(e.endTime), location: nn(e.location),
+    committee: e.committee, contact_name: e.contactName, details: nn(e.details), link: nn(e.link),
+    coverage: !!e.coverage, coverage_kinds: e.coverage ? (e.coverageKinds || []) : [],
+    coverage_note: e.coverage ? nn(e.coverageNote) : null
+  };
+}
+
+// Who has a post or an event. Exactly one of postId and eventId is set, and one of memberId
+// (a Brother on the media committee) and staffId (a media team login).
+export function rowToAssignment(r) {
+  return {
+    id: r.id, postId: r.post_id || '', eventId: r.event_id || '', memberId: r.member_id || '', staffId: r.staff_id || '',
+    name: r.assignee_name || '', note: r.note || '', assignedByName: r.assigned_by_name || '', createdAt: r.created_at || ''
+  };
+}
+
 // Results: the connected accounts, each platform post with its numbers, and followers by day.
 const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 
@@ -146,17 +179,20 @@ export class LiveApi {
     }
   }
 
-  // The login behind the session: {email, anonymous}, or null when no one is signed in.
+  // The login behind the session: {id, email, anonymous}, or null when no one is signed in.
+  // The id is how a media team login knows which assignments are his (assignment.staffId).
   account() {
     const u = this.session && this.session.user;
-    return u ? { email: u.email || '', anonymous: !!u.is_anonymous } : null;
+    return u ? { id: u.id || '', email: u.email || '', anonymous: !!u.is_anonymous } : null;
   }
 
   async settings() {
     return this.rpc('cal_settings');
   }
 
-  // Returns {role: 'visitor' | 'member' | 'chair' | 'staff', name, member_id, committee}.
+  // Returns {role: 'visitor' | 'member' | 'chair' | 'staff', name, member_id, committee, media}.
+  // media is true for a Brother or chair on the media committee; the media team's answer has no
+  // member_id and no media.
   async whoami() {
     const me = await this.rpc('cal_whoami');
     // A half-finished sign-in, or a name now signed in on another device, leaves an anonymous
@@ -202,6 +238,22 @@ export class LiveApi {
     return rows.map(rowToRequest);
   }
 
+  async events() {
+    const rows = await this.allRows(
+      () => this.client.from('cal_events').select('*').order('date').order('id'),
+      'Events could not load.'
+    );
+    return rows.map(rowToEvent);
+  }
+
+  async assignments() {
+    const rows = await this.allRows(
+      () => this.client.from('cal_assignments').select('*').order('created_at').order('id'),
+      'Assignments could not load.'
+    );
+    return rows.map(rowToAssignment);
+  }
+
   // ------------------------------------------------------------ brothers
 
   async join({ code, name, committee, pin }) {
@@ -222,6 +274,17 @@ export class LiveApi {
 
   async updateRequest(id, q) {
     return rowToRequest(await this.rpc('cal_update_request', { p_id: id, p_request: requestToJson(q) }));
+  }
+
+  // ------------------------------------------------------------ events (chairs and the media team)
+
+  // Adds an event, or changes the one with this id. A chair changes only the events he added.
+  async saveEvent(event, { id } = {}) {
+    return rowToEvent(await this.rpc('cal_save_event', { p_id: id || null, p_event: eventToJson(event) }));
+  }
+
+  async deleteEvent(id) {
+    await this.rpc('cal_delete_event', { p_id: id });
   }
 
   // ------------------------------------------------------------ media team
@@ -280,7 +343,8 @@ export class LiveApi {
     const rows = await this.rpc('cal_member_list');
     return rows.map((m) => ({
       id: m.id, name: m.display_name, committee: m.committee || '', chair: !!m.chair, createdAt: m.created_at,
-      lastSeenAt: m.last_seen_at, requests: Number(m.requests) || 0, locked: !!m.locked, signedIn: !!m.signed_in
+      lastSeenAt: m.last_seen_at, requests: Number(m.requests) || 0, locked: !!m.locked, signedIn: !!m.signed_in,
+      media: !!m.media, hasEmail: !!m.has_email
     }));
   }
 
@@ -303,6 +367,34 @@ export class LiveApi {
   // Marks a brother as a committee chair (chair true) or back to a viewer.
   async setChair(memberId, chair, committee) {
     return this.rpc('cal_set_chair', { p_member_id: memberId, p_chair: !!chair, p_committee: committee || null });
+  }
+
+  // Puts a Brother on the media committee (on true) or takes him off. He can then be assigned posts
+  // and coverage; he gets no media team powers.
+  async setMedia(memberId, on) {
+    return this.rpc('cal_set_media', { p_member_id: memberId, p_media: !!on });
+  }
+
+  // ------------------------------------------------------------ assignments (media team)
+
+  // Everyone a post or an event can be assigned to: media team logins, then Brothers on the media
+  // committee. [{kind: 'staff' | 'member', id, name, hasEmail}]
+  async assignable() {
+    const rows = await this.rpc('cal_assignable');
+    return (rows || []).map((p) => ({ kind: p.kind, id: p.id, name: p.name, hasEmail: !!p.has_email }));
+  }
+
+  // kind is 'post' or 'event' and id is that item's id. Returns {assignment, emailed}; emailed says
+  // whether the person was sent an email about it.
+  async assign({ kind, id, personKind, personId, note }) {
+    const res = await this.rpc('cal_assign', {
+      p_kind: kind, p_id: String(id), p_person_kind: personKind, p_person_id: personId, p_note: nn((note || '').trim())
+    });
+    return { assignment: rowToAssignment((res && res.assignment) || {}), emailed: !!(res && res.emailed) };
+  }
+
+  async unassign(assignmentId) {
+    await this.rpc('cal_unassign', { p_assignment_id: assignmentId });
   }
 
   // ------------------------------------------------------------ request files

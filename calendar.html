@@ -4,13 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Content Calendar | Gamma Iota Lambda | The Brooklyn Alphas</title>
-  <meta name="description" content="The 2026-2027 content calendar for Gamma Iota Lambda Chapter of Alpha Phi Alpha Fraternity, Inc. Brothers sign in to see upcoming posts and request content." />
+  <meta name="description" content="The 2026-2027 content calendar for Gamma Iota Lambda Chapter of Alpha Phi Alpha Fraternity, Inc. Brothers sign in to see upcoming posts and chapter events, request content, and ask the media committee to cover an event." />
   <!-- A working page for brothers: kept out of search results, the sitemap, and the nav. -->
   <meta name="robots" content="noindex, nofollow" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.gil1906.org/calendar.html" />
   <meta property="og:title" content="Content Calendar | Gamma Iota Lambda" />
-  <meta property="og:description" content="Upcoming posts for @gil1906 and how to request one. Brothers sign in with the chapter code." />
+  <meta property="og:description" content="Upcoming posts for @gil1906, chapter events, and how to request a post or coverage. Brothers sign in with the chapter code." />
   <meta property="og:image" content="https://www.gil1906.org/og-image.jpg" />
   <meta property="og:site_name" content="Gamma Iota Lambda Chapter, Alpha Phi Alpha" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -166,11 +166,12 @@
           <button class="tab" role="tab" data-act="view" data-view="results" aria-controls="gc-view" hidden>Results</button>
           <button class="tab" role="tab" data-act="view" data-view="guide" aria-controls="gc-view">How it works</button>
         </div>
-        <div class="search" id="gc-search"><label class="sr" for="gc-q">Search posts</label><input id="gc-q" type="search" placeholder="Search posts" autocomplete="off"></div>
+        <div class="search" id="gc-search"><label class="sr" for="gc-q">Search posts and events</label><input id="gc-q" type="search" placeholder="Search posts and events" autocomplete="off"></div>
       </div>
       <div class="wrap filters" id="gc-filters">
-        <div class="cats" id="gc-cats" role="group" aria-label="Show categories"></div>
+        <div class="cats" id="gc-cats" role="group" aria-label="Show categories and events"></div>
         <div class="selects">
+          <div class="work" id="gc-work" role="group" aria-label="Work lists" hidden></div>
           <label class="sr" for="gc-f-program">National program</label>
           <select id="gc-f-program"></select>
           <label class="sr" for="gc-f-status">Status</label>

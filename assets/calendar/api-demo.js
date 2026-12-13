@@ -1,14 +1,16 @@
 // Demo mode: runs when assets/calendar/config.js has no Supabase settings.
-// Posts load from demo-posts.json; every change stays in this browser's localStorage, and attached
-// files stay in this tab only. The demo bar lets you view the page as the media team, a committee
-// chair, a brother, or a visitor. The rules match the database's. The Results tab shows sample
-// Instagram and Threads numbers.
+// Posts load from demo-posts.json; sample events, assignments, and requests are made up here. Every
+// change stays in this browser's localStorage, and attached files stay in this tab only. The demo
+// bar lets you view the page as the media team, a committee chair, a Brother on the media
+// committee, a Brother, or a visitor. The rules match the database's, and so do the sentences it
+// answers with. The Results tab shows sample Instagram and Threads numbers.
 
 import { safeFileName } from './api-live.js';
 
 const KEY = 'gilcal-demo:v2';
 const ROLE_KEY = 'gilcal-demo:role';
-const ROLES = ['staff', 'chair', 'member', 'visitor'];
+// 'media' is a Brother the media team put on the media committee: he signs in like any Brother.
+const ROLES = ['staff', 'chair', 'media', 'member', 'visitor'];
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -23,9 +25,14 @@ const uid = (p) => `${p}-${Math.random().toString(36).slice(2, 10)}`;
 const stamp = () => new Date().toISOString();
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
-// The two people the demo signs you in as.
+// The people the demo signs you in as. The media team login has an id, the way a real login does,
+// so the page can tell which assignments are his.
+const DEMO_STAFF = { id: 'demo-staff', name: 'Media team (demo)' };
 const DEMO_CHAIR = { member_id: 'demo-chair', name: 'Example Chair', committee: 'Education' };
 const DEMO_BROTHER = { member_id: 'demo-brother', name: 'Example Brother', committee: '' };
+const DEMO_MEDIA = { member_id: 'demo-media', name: 'Example Photographer', committee: '' };
+// Every media team login in the demo. Each has an email address, as a real login does.
+const STAFF = [DEMO_STAFF, { id: 'demo-staff-2', name: 'Example Designer' }];
 
 // Files attached in the demo live only in this tab, as object URLs.
 const blobs = new Map();
@@ -48,6 +55,101 @@ function exampleRequests() {
       postId: '', memberId: DEMO_CHAIR.member_id, createdAt: stamp(), updatedAt: stamp()
     }
   ];
+}
+
+// ------------------------------------------------------------ sample events and assignments
+// Dated from today, so the demo always has events coming up: one that needs coverage with no one on
+// it yet, one that is covered, and one that asked for nothing.
+
+function exampleEvents() {
+  const base = { details: '', link: '', coverage: false, coverageKinds: [], coverageNote: '', createdAt: stamp(), updatedAt: stamp() };
+  return [
+    {
+      ...base, id: 'demo-event-1', date: addDays(5), startTime: '10:00', endTime: '14:00', title: 'Example: Alpha Academy campus visit',
+      location: 'Example College, Brooklyn', committee: 'Education', contactName: DEMO_CHAIR.name, memberId: DEMO_CHAIR.member_id,
+      details: 'Example event for the demo. Students tour the campus and meet Brothers who studied there.',
+      coverage: true, coverageKinds: ['photo', 'video'],
+      coverageNote: 'Example note: a group photo at the gate, and short clips of the tour for a reel.'
+    },
+    {
+      ...base, id: 'demo-event-2', date: addDays(9), startTime: '19:00', endTime: '21:00', title: 'Example: Chapter meeting',
+      location: 'Example Hall, Brooklyn', committee: 'E-Board', contactName: DEMO_STAFF.name, memberId: '',
+      details: 'Example event for the demo. The monthly chapter meeting.'
+    },
+    {
+      ...base, id: 'demo-event-3', date: addDays(12), startTime: '11:00', endTime: '', title: 'Example: Winter coat drive',
+      location: 'Example Community Center, Brooklyn', committee: 'Community Service', contactName: DEMO_STAFF.name, memberId: '',
+      details: 'Example event for the demo. Brothers collect and sort coats for neighbors.', link: 'https://www.gil1906.org/',
+      coverage: true, coverageKinds: ['photo'], coverageNote: 'Example note: Brothers sorting coats, and the full table before doors open.'
+    }
+  ];
+}
+
+// The covered event has the example photographer on it, and the next two posts each have someone.
+function exampleAssignments(state) {
+  const base = { postId: '', eventId: '', memberId: '', staffId: '', note: '', assignedByName: DEMO_STAFF.name, createdAt: stamp() };
+  const next = state.posts.filter((p) => p.date >= todayISO()).sort((a, b) => a.date.localeCompare(b.date));
+  return [
+    { ...base, id: 'demo-assign-1', eventId: 'demo-event-3', memberId: DEMO_MEDIA.member_id, name: DEMO_MEDIA.name, note: 'Example note: be there 30 minutes early for setup shots.' },
+    ...(next[0] ? [{ ...base, id: 'demo-assign-2', postId: next[0].id, staffId: DEMO_STAFF.id, name: DEMO_STAFF.name }] : []),
+    ...(next[1] ? [{ ...base, id: 'demo-assign-3', postId: next[1].id, memberId: DEMO_MEDIA.member_id, name: DEMO_MEDIA.name, note: 'Example note: draft the graphic by Friday.' }] : [])
+  ];
+}
+
+// Brothers on the media committee in the demo. The first is who "Media committee" signs you in as.
+function exampleMediaMembers() {
+  const base = { createdAt: stamp(), lastSeenAt: stamp(), locked: false, signedIn: true, committee: '', chair: false, requests: 0, media: true };
+  return [
+    { ...base, id: DEMO_MEDIA.member_id, name: DEMO_MEDIA.name, hasEmail: true },
+    { ...base, id: 'demo-media-2', name: 'Example Videographer', hasEmail: false }
+  ];
+}
+
+// Adds events, assignments, and the media committee to a demo state that has none: a new one, or one
+// this browser saved before the calendar had events.
+function seedEvents(state) {
+  state.events = exampleEvents();
+  state.assignments = exampleAssignments(state);
+  if (!Array.isArray(state.members)) state.members = [];
+  for (const m of exampleMediaMembers()) if (!state.members.some((x) => x.id === m.id)) state.members.push(m);
+}
+
+// The same checks, in the same order and words, as cal_private.event_from_json in the database.
+// Returns the event's fields, tidied.
+function cleanEvent(e) {
+  if (!e || typeof e !== 'object') throw new Error('Fill in the event form.');
+  const text = (v) => String(v ?? '').trim().replace(/[ \t]+/g, ' ');
+  const date = String(e.date ?? '').trim();
+  const realDate = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d); if (!m) return false; const x = new Date(+m[1], +m[2] - 1, +m[3]); return x.getMonth() === +m[2] - 1 && x.getDate() === +m[3]; };
+  if (date && !realDate(date)) throw new Error('Use a real date for the event.');
+  const time = (v) => {
+    const t = String(v ?? '').trim();
+    if (!t) return '';
+    const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(t);
+    if (!m || +m[1] > 23 || +m[2] > 59) throw new Error('Use real times, like 7:00 PM.');
+    return `${m[1].padStart(2, '0')}:${m[2]}`;
+  };
+  const startTime = time(e.startTime), endTime = time(e.endTime);
+  const title = text(e.title), location = text(e.location), committee = text(e.committee), contactName = text(e.contactName);
+  const details = String(e.details ?? '').trim(), link = String(e.link ?? '').trim();
+  const coverage = !!e.coverage;
+  const coverageKinds = coverage && Array.isArray(e.coverageKinds) ? [...new Set(e.coverageKinds.map(String))] : [];
+  const coverageNote = coverage ? String(e.coverageNote ?? '').trim() : '';
+  if (title.length < 3) throw new Error("Add the event's name.");
+  if (title.length > 120) throw new Error('Keep the event name under 120 characters.');
+  if (!date) throw new Error('Choose a date.');
+  if (endTime && !startTime) throw new Error('Add a start time, or clear the end time.');
+  if (location.length > 160) throw new Error('Keep the place under 160 characters.');
+  if (committee.length < 2) throw new Error('Choose the committee.');
+  if (committee.length > 60) throw new Error('Keep the committee name under 60 characters.');
+  if (contactName.length < 2) throw new Error('Add your name.');
+  if (contactName.length > 80) throw new Error('Keep your name under 80 characters.');
+  if (details.length > 2000) throw new Error('Keep the details under 2,000 characters.');
+  if (link && !/^https?:\/\/\S+$/i.test(link)) throw new Error('Links need to start with https://.');
+  if (coverage && !coverageKinds.length) throw new Error('Choose what you need: photos, video, or both.');
+  if (coverageKinds.some((k) => k !== 'photo' && k !== 'video')) throw new Error('Choose photos or video from the list.');
+  if (coverageNote.length > 800) throw new Error('Keep the note for the media committee under 800 characters.');
+  return { date, startTime, endTime, title, location, committee, contactName, details, link, coverage, coverageKinds, coverageNote };
 }
 
 // ------------------------------------------------------------ sample results
@@ -196,9 +298,9 @@ function seedSocial(state) {
 }
 
 function exampleMembers() {
-  const base = { createdAt: stamp(), lastSeenAt: stamp(), locked: false, signedIn: true };
+  const base = { createdAt: stamp(), lastSeenAt: stamp(), locked: false, signedIn: true, media: false, hasEmail: false };
   return [
-    { ...base, id: DEMO_CHAIR.member_id, name: DEMO_CHAIR.name, committee: 'Education', chair: true, requests: 1 },
+    { ...base, id: DEMO_CHAIR.member_id, name: DEMO_CHAIR.name, committee: 'Education', chair: true, requests: 1, hasEmail: true },
     { ...base, id: 'demo-chair-2', name: 'Example Social Chair', committee: 'Social & Fundraising', chair: true, requests: 1 },
     { ...base, id: DEMO_BROTHER.member_id, name: DEMO_BROTHER.name, committee: '', chair: false, requests: 0 }
   ];
@@ -221,6 +323,8 @@ export class DemoApi {
     }
     if (state.brother) Object.assign(DEMO_BROTHER, state.brother);
     if (!state.social || !Array.isArray(state.social.posts)) seedSocial(state);
+    // A state saved before the calendar had events has none: add the samples, as with results above.
+    if (!Array.isArray(state.events) || !Array.isArray(state.assignments)) seedEvents(state);
     this.state = state;
     this.save();
   }
@@ -239,28 +343,48 @@ export class DemoApi {
 
   async settings() { return { lead_days: 21, ready: true }; }
 
-  async whoami() {
-    if (this.role === 'staff') return { role: 'staff', name: 'Media team (demo)' };
-    if (this.role === 'chair') return { role: 'chair', ...DEMO_CHAIR };
-    if (this.role === 'member') return { role: 'member', ...DEMO_BROTHER };
-    return { role: 'visitor' };
+  // The Brother behind the role, or null for the media team and visitors.
+  brother() {
+    return { chair: DEMO_CHAIR, member: DEMO_BROTHER, media: DEMO_MEDIA }[this.role] || null;
   }
 
-  // The email login behind the session, if any. Live mode uses it for the media team's claim step.
+  // A Brother's answer says whether the media team put him on the media committee.
+  async whoami() {
+    if (this.role === 'staff') return { role: 'staff', name: DEMO_STAFF.name };
+    const b = this.brother();
+    if (!b) return { role: 'visitor' };
+    const listed = this.state.members.find((m) => m.id === b.member_id);
+    return { role: this.role === 'chair' ? 'chair' : 'member', ...b, media: !!(listed && listed.media) };
+  }
+
+  // The email login behind the session, if any. Live mode uses it for the media team's claim step,
+  // and its id is how the page knows which assignments belong to this media team login.
   account() {
-    return this.role === 'staff' ? { email: 'media@example.org', anonymous: false } : null;
+    return this.role === 'staff' ? { id: DEMO_STAFF.id, email: 'media@example.org', anonymous: false } : null;
   }
 
   requireStaff() { if (this.role !== 'staff') throw new Error('Only the media team can do that.'); }
 
   requireChair() {
     if (this.role === 'staff' || this.role === 'chair') return;
-    if (this.role === 'member') throw new Error('Requests come from committee chairs. Ask your chair to send it, or ask the media team to set you up as a chair.');
+    if (this.brother()) throw new Error('Requests come from committee chairs. Ask your chair to send it, or ask the media team to set you up as a chair.');
     throw new Error('Sign in as a committee chair to send a request.');
   }
 
-  // Mirrors row level security: signed-in brothers see posts; chairs and the media team see requests.
+  // Events come from committee chairs and the media team.
+  requireEventWriter() {
+    if (this.role === 'staff' || this.role === 'chair') return;
+    if (this.brother()) throw new Error('Events are added by committee chairs and the media team. Ask your chair to add it, or ask the media team to set you up as a chair.');
+    throw new Error('Sign in as a committee chair to add an event.');
+  }
+
+  // Mirrors row level security: signed-in brothers see posts, events, and who has each; chairs and
+  // the media team see requests.
   async posts() { return this.role === 'visitor' ? [] : clone(this.state.posts); }
+
+  async events() { return this.role === 'visitor' ? [] : clone(this.state.events); }
+
+  async assignments() { return this.role === 'visitor' ? [] : clone(this.state.assignments); }
 
   async requests() { return this.role === 'staff' || this.role === 'chair' ? clone(this.state.requests) : []; }
 
@@ -330,6 +454,47 @@ export class DemoApi {
     return clone(r);
   }
 
+  // ------------------------------------------------------------ events (chairs and the media team)
+
+  // Adds an event, or changes the one with this id. The media team may change any event; a chair
+  // only the ones he added, and he cannot add one in the past or keep more than 40 coming up.
+  async saveEvent(event, { id } = {}) {
+    this.requireEventWriter();
+    const staff = this.role === 'staff', today = todayISO();
+    const mine = (x) => x.memberId === DEMO_CHAIR.member_id;
+    const cur = id ? this.state.events.find((x) => x.id === id) : null;
+    if (id && !cur) throw new Error('That event no longer exists.');
+    if (cur && !staff && !mine(cur)) throw new Error('You can change only the events you added.');
+    // A change that leaves the name blank keeps the name already on the event.
+    const e = cleanEvent(cur && event && !String(event.contactName ?? '').trim() ? { ...event, contactName: cur.contactName } : event);
+    if (!staff && e.date < today && (!cur || e.date !== cur.date)) throw new Error('That date has passed. Choose today or a later date.');
+    // Counted when a chair puts one more upcoming event on the calendar: a new one, or a past one
+    // moved forward.
+    if (!staff && e.date >= today && (!cur || cur.date < today) && this.state.events.filter((x) => mine(x) && x.date >= today).length >= 40) {
+      throw new Error('You have 40 upcoming events on the calendar. Remove one, or ask the media team.');
+    }
+    if (cur) {
+      Object.assign(cur, e, { updatedAt: stamp() });
+      this.save();
+      return clone(cur);
+    }
+    const added = { ...e, id: uid('demo-event'), memberId: staff ? '' : DEMO_CHAIR.member_id, createdAt: stamp(), updatedAt: stamp() };
+    this.state.events.push(added);
+    this.save();
+    return clone(added);
+  }
+
+  // Whoever is assigned to the event comes off with it, as in the database.
+  async deleteEvent(id) {
+    this.requireEventWriter();
+    const cur = this.state.events.find((x) => x.id === id);
+    if (!cur) throw new Error('That event no longer exists.');
+    if (this.role !== 'staff' && cur.memberId !== DEMO_CHAIR.member_id) throw new Error('You can remove only the events you added.');
+    this.state.events = this.state.events.filter((x) => x.id !== id);
+    this.state.assignments = this.state.assignments.filter((a) => a.eventId !== id);
+    this.save();
+  }
+
   // ------------------------------------------------------------ files (this tab only)
 
   async uploadFile(file, folder) {
@@ -382,6 +547,7 @@ export class DemoApi {
   async deletePost(id) {
     this.requireStaff();
     this.state.posts = this.state.posts.filter((x) => x.id !== id);
+    this.state.assignments = this.state.assignments.filter((a) => a.postId !== id);
     for (const r of this.state.requests) if (r.postId === id) r.postId = '';
     rematch(this.state);
     this.save();
@@ -410,8 +576,12 @@ export class DemoApi {
     return clone(p);
   }
 
-  async memberList() { this.requireStaff(); return clone(this.state.members); }
-  async staffList() { this.requireStaff(); return [{ name: 'Media team (demo)', createdAt: stamp() }]; }
+  async memberList() {
+    this.requireStaff();
+    return clone(this.state.members).map((m) => ({ ...m, media: !!m.media, hasEmail: !!m.hasEmail }));
+  }
+
+  async staffList() { this.requireStaff(); return STAFF.map((s) => ({ name: s.name, createdAt: stamp() })); }
 
   async setChair(memberId, chair, committee) {
     this.requireStaff();
@@ -420,7 +590,18 @@ export class DemoApi {
     if (chair && !(committee || m.committee)) throw new Error('Choose the committee he chairs.');
     Object.assign(m, { chair: !!chair, committee: committee || m.committee });
     this.save();
-    return { role: m.chair ? 'chair' : 'member', name: m.name, member_id: m.id, committee: m.committee };
+    return { role: m.chair ? 'chair' : 'member', name: m.name, member_id: m.id, committee: m.committee, media: !!m.media };
+  }
+
+  // Puts a Brother on the media committee, or takes him off. Taking him off leaves what he already
+  // has; it only stops new assignments.
+  async setMedia(memberId, on) {
+    this.requireStaff();
+    const m = this.state.members.find((x) => x.id === memberId);
+    if (!m) throw new Error('That brother is no longer on the list.');
+    m.media = !!on;
+    this.save();
+    return { role: m.chair ? 'chair' : 'member', name: m.name, member_id: m.id, committee: m.committee, media: m.media };
   }
 
   async resetPin(memberId, pin) {
@@ -432,12 +613,59 @@ export class DemoApi {
     this.save();
   }
 
-  // Requests stay, with the name on them, as in the database.
+  // Requests and events stay, with the name on them, and his assignments go, as in the database.
   async removeMember(memberId) {
     this.requireStaff();
     if (!this.state.members.some((m) => m.id === memberId)) throw new Error('That brother is no longer on the list.');
     this.state.members = this.state.members.filter((m) => m.id !== memberId);
     for (const r of this.state.requests) if (r.memberId === memberId) r.memberId = '';
+    for (const e of this.state.events) if (e.memberId === memberId) e.memberId = '';
+    this.state.assignments = this.state.assignments.filter((a) => a.memberId !== memberId);
+    this.save();
+  }
+
+  // ------------------------------------------------------------ assignments (media team)
+
+  // Everyone a post or an event can be assigned to: media team logins, then Brothers on the media
+  // committee, each group by name.
+  async assignable() {
+    this.requireStaff();
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    return [
+      ...STAFF.map((s) => ({ kind: 'staff', id: s.id, name: s.name, hasEmail: true })).sort(byName),
+      ...this.state.members.filter((m) => m.media).map((m) => ({ kind: 'member', id: m.id, name: m.name, hasEmail: !!m.hasEmail })).sort(byName)
+    ];
+  }
+
+  // The same checks and sentences as cal_assign. The demo sends no email; emailed says whether the
+  // real calendar would have: the person has an address, and he is not assigning it to himself.
+  async assign({ kind, id, personKind, personId, note }) {
+    this.requireStaff();
+    if (kind !== 'post' && kind !== 'event') throw new Error('Choose a post or an event.');
+    const item = (kind === 'post' ? this.state.posts : this.state.events).find((x) => String(x.id) === String(id));
+    if (!item) throw new Error(kind === 'post' ? 'That post no longer exists.' : 'That event no longer exists.');
+    if (personKind !== 'staff' && personKind !== 'member') throw new Error('Choose someone from the media committee.');
+    const person = personKind === 'staff' ? STAFF.find((s) => s.id === personId) : this.state.members.find((m) => m.id === personId);
+    if (!person) throw new Error('That person is no longer on the list.');
+    if (personKind === 'member' && !person.media) throw new Error(`${person.name} is not on the media committee. Add him in Manage access first.`);
+    const text = String(note ?? '').trim();
+    if (text.length > 300) throw new Error('Keep the note under 300 characters.');
+    const itemKey = kind === 'post' ? 'postId' : 'eventId', personKey = personKind === 'staff' ? 'staffId' : 'memberId';
+    if (this.state.assignments.some((a) => a[itemKey] === item.id && a[personKey] === person.id)) throw new Error(`${person.name} already has this one.`);
+    const a = {
+      id: uid('demo-assign'), postId: '', eventId: '', memberId: '', staffId: '', name: person.name, note: text,
+      assignedByName: DEMO_STAFF.name, createdAt: stamp(), [itemKey]: item.id, [personKey]: person.id
+    };
+    this.state.assignments.push(a);
+    this.save();
+    const hasEmail = personKind === 'staff' || !!person.hasEmail;
+    return { assignment: clone(a), emailed: hasEmail && !(personKind === 'staff' && person.id === DEMO_STAFF.id) };
+  }
+
+  async unassign(assignmentId) {
+    this.requireStaff();
+    if (!this.state.assignments.some((a) => a.id === assignmentId)) throw new Error('That assignment is no longer there.');
+    this.state.assignments = this.state.assignments.filter((a) => a.id !== assignmentId);
     this.save();
   }
 

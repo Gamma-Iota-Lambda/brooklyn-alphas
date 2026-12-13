@@ -30,7 +30,7 @@ const TYPES = {
 };
 const IDENT = /^[a-z_][a-z0-9_]*$/;
 const TABLES = new Set(['cal_posts', 'cal_requests', 'cal_members', 'cal_staff', 'dir_brothers', 'dir_messages', 'cal_social_accounts', 'cal_social_posts',
-  'cal_social_post_days', 'cal_social_account_days']);
+  'cal_social_post_days', 'cal_social_account_days', 'cal_events', 'cal_assignments']);
 // The School Daze photo drop's three codes, as the test database has them.
 export const DROP_UPLOAD_CODE = 'daze-2026-bk';
 export const DROP_REVIEW_CODE = 'organizers only review phrase';

@@ -1,11 +1,13 @@
 // GIL content calendar: the page behind calendar.html.
-// Renders the month board, agenda, requests, results, and guide, plus the drawers for posts,
-// requests, platform posts, sign-in, and managing access. With Supabase settings in config.js it
-// runs live (api-live.js); without them it runs the demo (api-demo.js), which keeps everything in
-// this browser.
+// Renders the month board, agenda, requests, results, and guide, plus the drawers for posts, events,
+// requests, platform posts, sign-in, and managing access. The calendar holds two kinds of entry:
+// posts (what goes out on @gil1906) and events (what the chapter is doing, added by committee chairs
+// and the media team, with a way to ask the media committee to shoot them). Posts and event coverage
+// can be assigned to people on the media committee. With Supabase settings in config.js it runs live
+// (api-live.js); without them it runs the demo (api-demo.js), which keeps everything in this browser.
 import {
-  LEAD_DAYS, CONTACT, CATS, PROGRAMS, FORMATS, PLATFORMS, STATUSES, REQ_STATUS, COMMITTEES, MILESTONES, FILES,
-  CAT, PROG, FMT, PLAT, STAT, CAT_ORDER
+  LEAD_DAYS, CONTACT, CATS, PROGRAMS, FORMATS, PLATFORMS, STATUSES, REQ_STATUS, COMMITTEES, MILESTONES, FILES, COVERAGE,
+  CAT, PROG, FMT, PLAT, STAT, COV, CAT_ORDER
 } from './data.js';
 import { LiveApi } from './api-live.js';
 import { DemoApi } from './api-demo.js';
@@ -22,7 +24,9 @@ const ICON = {
   close: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   plus: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   down: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  clip: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20.5 11.5l-8.2 8.2a5 5 0 01-7.1-7.1l8.6-8.6a3.4 3.4 0 014.8 4.8l-8.6 8.6a1.7 1.7 0 01-2.4-2.4l7.9-7.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  clip: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20.5 11.5l-8.2 8.2a5 5 0 01-7.1-7.1l8.6-8.6a3.4 3.4 0 014.8 4.8l-8.6 8.6a1.7 1.7 0 01-2.4-2.4l7.9-7.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  // A camera: on an event that asked the media committee to shoot it.
+  cam: '<svg class="cam" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M4 8h3.2l1.6-2.5h6.4L16.8 8H20a1 1 0 011 1v9.5a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13.5" r="3.3" fill="none" stroke="currentColor" stroke-width="2"/></svg>'
 };
 
 // ---------------------------------------------------------------- helpers
@@ -40,6 +44,11 @@ const shortDate = (s) => fmt(s, { weekday: 'short', month: 'short', day: 'numeri
 const localDateOf = (ts) => { const d = new Date(ts); return ts && !isNaN(d) ? iso(d) : ''; };
 const safeUrl = (u) => { try { const x = new URL(String(u || '').trim()); return (x.protocol === 'https:' || x.protocol === 'http:') ? x.href : ''; } catch { return ''; } };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+// Times of day are kept as 'HH:MM' and shown as 7:00 PM, or 7 PM where space is tight.
+const fmtTime = (t) => { const m = /^(\d{2}):(\d{2})/.exec(String(t || '')); if (!m) return ''; const h = +m[1]; return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`; };
+const shortTime = (t) => fmtTime(t).replace(':00', '');
+// "2 posts and 1 event", for labels and messages that used to count posts alone.
+const countText = (posts, events) => [posts || !events ? plural(posts, 'post') : '', events ? plural(events, 'event') : ''].filter(Boolean).join(' and ');
 const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((n || 0) / 1024))} KB`);
 const fileKind = (f) => (/^image\//.test(f.type) ? 'image' : /^video\//.test(f.type) ? 'video' : /pdf/.test(f.type) ? 'pdf' : 'file');
 const KIND_LABEL = { image: 'Photo', video: 'Video', pdf: 'PDF', file: 'File' };
@@ -87,17 +96,28 @@ const freshResults = () => {
   };
 };
 const storedView = store.get('view', '');
-const storedCats = [].concat(store.get('cats', []) || []).filter((k) => CAT[k]);
+const savedCats = store.get('cats', null);
+const storedCats = [].concat(savedCats || []).filter((k) => CAT[k]);
+// The Events toggle is saved on its own, so category choices saved before the calendar had events
+// don't hide them. Every category off with events on means events only.
+const storedEvents = store.get('events', true) !== false;
+const eventsOnly = Array.isArray(savedCats) && !savedCats.length && storedEvents;
 const S = {
-  role: 'loading', // loading | visitor | member | staff
+  role: 'loading', // loading | visitor | member | chair | staff
   me: null, account: null, bootError: '',
   settings: { ready: true },
   posts: [], postsById: new Map(), requests: [], reqById: new Map(),
-  loaded: { posts: false, requests: false }, loadError: '',
+  // Events are their own collection, never mixed into posts. assignBy maps 'post:<id>' and
+  // 'event:<id>' to the people assigned. team is everyone the media team can assign to, loaded once.
+  // eventsOff is true while the database has no events tables yet: the page then shows posts only.
+  events: [], eventsById: new Map(), assignments: [], assignBy: new Map(), team: null, eventsOff: false,
+  loaded: { posts: false, requests: false, events: false }, loadError: '',
   view: VIEWS.includes(hashView) ? hashView : (VIEWS.includes(storedView) ? storedView : (narrow() ? 'agenda' : 'calendar')),
   ym: { y: now.getFullYear(), m: now.getMonth() },
   sel: todayISO(),
-  f: { cats: new Set(storedCats.length ? storedCats : CATS.map((c) => c.key)), program: '', status: '', q: '', past: false },
+  // cover and mine are the two work lists: events that still need someone, and what is assigned to
+  // the person signed in. While one is on it replaces the category, program, and status filters.
+  f: { cats: new Set(eventsOnly ? [] : (storedCats.length ? storedCats : CATS.map((c) => c.key))), events: storedEvents, program: '', status: '', q: '', past: false, cover: false, mine: false },
   reqTab: 'new',
   drawer: null, lastTrigger: null,
   signin: { mode: store.get('last-name', '') ? 'rejoin' : 'join', note: '', done: '' },
@@ -105,12 +125,17 @@ const S = {
   results: freshResults(),
   refreshing: false
 };
-// Roles: visitors see nothing; brothers (member) view; committee chairs also request; the media team runs it.
+// Roles: visitors see nothing; brothers (member) view; committee chairs also request and add events;
+// the media team runs it. The media committee is the media team plus the Brothers it marks in Manage
+// access (me.media): they can be assigned posts and coverage, and get no media team powers.
 const isStaff = () => S.role === 'staff';
 const isChair = () => S.role === 'chair';
 const isMember = () => S.role === 'member';
 const signedIn = () => isStaff() || isChair() || isMember();
 const canRequest = () => isStaff() || isChair();
+const eventsOn = () => !S.eventsOff;
+const canAddEvent = () => eventsOn() && (isStaff() || isChair());
+const onMediaCommittee = () => isStaff() || (signedIn() && !!S.me && S.me.media === true);
 
 // ---------------------------------------------------------------- data shaping
 function normPost(d) {
@@ -140,8 +165,45 @@ function normReq(d) {
     createdAt: d.createdAt || '', updatedAt: d.updatedAt || ''
   };
 }
+function normEvent(d) {
+  d = d || {};
+  const time = (v) => (/^\d{2}:\d{2}/.test(String(v || '')) ? String(v).slice(0, 5) : '');
+  const startTime = time(d.startTime), coverage = !!d.coverage;
+  return {
+    id: String(d.id || ''), date: parse(d.date) ? d.date : '', startTime, endTime: startTime ? time(d.endTime) : '',
+    title: d.title || 'Untitled event', location: d.location || '', committee: d.committee || '', details: d.details || '',
+    link: d.link || '', coverage, coverageKinds: coverage && Array.isArray(d.coverageKinds) ? COVERAGE.filter((c) => d.coverageKinds.includes(c.key)).map((c) => c.key) : [],
+    coverageNote: coverage ? d.coverageNote || '' : '', contactName: d.contactName || '', memberId: d.memberId || '',
+    createdAt: d.createdAt || '', updatedAt: d.updatedAt || ''
+  };
+}
+function normAssign(d) {
+  d = d || {};
+  return {
+    id: String(d.id || ''), postId: d.postId ? String(d.postId) : '', eventId: d.eventId ? String(d.eventId) : '',
+    memberId: d.memberId || '', staffId: d.staffId || '', name: d.name || 'Someone', note: d.note || '',
+    assignedByName: d.assignedByName || '', createdAt: d.createdAt || ''
+  };
+}
 const cmpPost = (a, b) => a.date.localeCompare(b.date) || (CAT_ORDER[a.category] - CAT_ORDER[b.category]) || a.title.localeCompare(b.title);
+// Events in a day: the ones with no time first, then by start time.
+const cmpEvent = (a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime) || a.title.localeCompare(b.title);
 const isMine = (r) => isChair() && !!S.me && !!r.memberId && r.memberId === S.me.member_id;
+// A chair changes the events he added; the media team changes any.
+const canEditEvent = (e) => eventsOn() && (isStaff() || isMine(e));
+
+// Who has a post or an event, oldest assignment first.
+const assignedTo = (kind, id) => S.assignBy.get(`${kind}:${id}`) || [];
+// Mine: assigned to the Brother signed in, or to this media team login.
+const isMyAssignment = (a) => (!!a.memberId && !!S.me && a.memberId === S.me.member_id) || (!!a.staffId && !!S.account && a.staffId === S.account.id);
+const myAssignments = () => S.assignments.filter(isMyAssignment);
+const assignedToMe = (kind, id) => assignedTo(kind, id).some(isMyAssignment);
+// An event's coverage: 'needs' while it asked and no one has it, 'covered' once someone does.
+const coverState = (e) => (assignedTo('event', e.id).length ? 'covered' : e.coverage ? 'needs' : '');
+// The Needs coverage list: events still to come that asked and have no one yet.
+const needsCover = (e) => coverState(e) === 'needs' && e.date >= todayISO();
+const kindsText = (keys) => { const l = keys.filter((k) => COV[k]).map((k) => COV[k].label); return l.length > 1 ? `${l[0]} and ${l.slice(1).join(' and ').toLowerCase()}` : l[0] || ''; };
+const timeRange = (e) => (e.startTime ? `${fmtTime(e.startTime)}${e.endTime ? ` to ${fmtTime(e.endTime)}` : ''}` : '');
 
 function setPosts(rows, loaded = true) {
   S.posts = rows.map(normPost).filter((p) => p.id && p.date).sort(cmpPost);
@@ -152,6 +214,25 @@ function setRequests(rows, loaded = true) {
   S.requests = rows.map(normReq).filter((r) => r.id);
   S.reqById = new Map(S.requests.map((r) => [r.id, r]));
   S.loaded.requests = loaded;
+}
+function setEvents(rows, loaded = true) {
+  S.events = rows.map(normEvent).filter((e) => e.id && e.date).sort(cmpEvent);
+  S.eventsById = new Map(S.events.map((e) => [e.id, e]));
+  S.loaded.events = loaded;
+}
+function setAssignments(rows) {
+  S.assignments = rows.map(normAssign).filter((a) => a.id && (a.postId || a.eventId))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.name.localeCompare(b.name));
+  S.assignBy = new Map();
+  for (const a of S.assignments) {
+    const k = a.postId ? `post:${a.postId}` : `event:${a.eventId}`;
+    S.assignBy.set(k, [...(S.assignBy.get(k) || []), a]);
+  }
+}
+function upsertEvent(row) {
+  const e = normEvent(row);
+  setEvents([...S.events.filter((x) => x.id !== e.id), e]);
+  return e;
 }
 function upsertPost(row) {
   const p = normPost(row);
@@ -164,15 +245,34 @@ function upsertRequest(row) {
   return r;
 }
 
+// A work list (Needs coverage, Assigned to me) replaces the category, program, and status filters,
+// so nothing assigned to someone hides behind a filter he set earlier. The search still applies.
+const working = () => S.f.cover || S.f.mine;
 function visiblePosts() {
+  if (S.f.cover) return [];
   const q = S.f.q.trim().toLowerCase();
   return S.posts.filter((p) =>
-    S.f.cats.has(p.category) &&
-    (!S.f.program || p.program === S.f.program) &&
-    (!S.f.status || p.status === S.f.status) &&
+    (S.f.mine ? assignedToMe('post', p.id)
+      : S.f.cats.has(p.category) && (!S.f.program || p.program === S.f.program) && (!S.f.status || p.status === S.f.status)) &&
     (!q || `${p.title} ${p.concept} ${p.notes} ${p.committee} ${p.caption}`.toLowerCase().includes(q)));
 }
-const filtersActive = () => S.f.cats.size !== CATS.length || S.f.program || S.f.status || S.f.q.trim();
+// The program and status selects describe posts, so events are hidden while either is set.
+const eventsShown = () => eventsOn() && (working() || (S.f.events && !S.f.program && !S.f.status));
+function visibleEvents() {
+  if (!eventsShown()) return [];
+  const q = S.f.q.trim().toLowerCase();
+  return S.events.filter((e) =>
+    (S.f.cover ? needsCover(e) : !S.f.mine || assignedToMe('event', e.id)) &&
+    (!q || `${e.title} ${e.details} ${e.location} ${e.committee} ${e.coverageNote}`.toLowerCase().includes(q)));
+}
+// Posts and events together, by date, a day's events ahead of its posts. Each entry is
+// {kind: 'post' | 'event', date, x}: an event must never reach a post renderer, or the other way.
+function visibleItems() {
+  return [...visibleEvents().map((x) => ({ kind: 'event', date: x.date, x })), ...visiblePosts().map((x) => ({ kind: 'post', date: x.date, x }))]
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+const countItems = (list) => countText(list.filter((it) => it.kind === 'post').length, list.filter((it) => it.kind === 'event').length);
+const filtersActive = () => working() || S.f.cats.size !== CATS.length || (eventsOn() && !S.f.events) || S.f.program || S.f.status || S.f.q.trim();
 
 // ---------------------------------------------------------------- small renderers
 const catTag = (p) => `<span class="tag k-${p.category}"><i class="dot"></i>${esc(CAT[p.category].label)}</span>`;
@@ -180,6 +280,17 @@ const progTag = (key) => key && PROG[key] ? `<span class="prog">${esc(PROG[key].
 const pill = (key) => `<span class="pill s-${esc(key)}">${esc((STAT[key] || {}).label || key)}</span>`;
 const reqPill = (key) => `<span class="pill s-${esc(key)}">${esc((REQ_STATUS[key] || {}).label || key)}</span>`;
 const platList = (keys) => keys.filter((k) => PLAT[k]).map((k) => PLAT[k].label).join(', ');
+// Events carry a diamond where a post carries its category dot. Color already means category, and
+// gold already means today and selected, so the shape is what says "event".
+const EVENT_TAG = '<span class="tag"><i class="mark"></i>Event</span>';
+const coverPill = (e) => ({ needs: '<span class="pill s-needs-info">Needs coverage</span>', covered: '<span class="pill s-ready">Covered</span>' }[coverState(e)] || '');
+// Who has it, for a row's last line: "Assigned to you", or the names.
+function assignedMeta(kind, id) {
+  const list = assignedTo(kind, id);
+  if (!list.length) return '';
+  if (list.some(isMyAssignment)) return '<span class="yours">Assigned to you</span>';
+  return `<span>Assigned to ${esc(list[0].name)}${list.length > 1 ? ` and ${list.length - 1} more` : ''}</span>`;
+}
 
 function leadNote(fromISO, postISO) {
   const n = daysBetween(fromISO, postISO);
@@ -203,10 +314,34 @@ function rowHTML(p) {
   return `<button class="row${today ? ' today' : ''}" data-act="post" data-id="${esc(p.id)}">
     <span class="when"><span class="wd">${esc(d.toLocaleDateString('en-US', { weekday: 'short' }))}</span><span class="dn">${d.getDate()}</span></span>
     <span class="what"><span class="ttl">${esc(p.title)}</span>${p.concept ? `<span class="cpt">${esc(p.concept)}</span>` : ''}
-      <span class="meta">${catTag(p)}${progTag(p.program)}<span>${esc(FMT[p.format].label)}</span>${p.committee ? `<span>${esc(p.committee)}</span>` : ''}</span></span>
+      <span class="meta">${catTag(p)}${progTag(p.program)}<span>${esc(FMT[p.format].label)}</span>${p.committee ? `<span>${esc(p.committee)}</span>` : ''}${assignedMeta('post', p.id)}</span></span>
     ${pill(p.status)}
   </button>`;
 }
+
+// An event in the agenda and the day panel: the same row, marked Event, with its time and place.
+function eventRowHTML(e) {
+  const d = parse(e.date), today = e.date === todayISO();
+  return `<button class="row${today ? ' today' : ''}" data-act="event" data-id="${esc(e.id)}">
+    <span class="when"><span class="wd">${esc(d.toLocaleDateString('en-US', { weekday: 'short' }))}</span><span class="dn">${d.getDate()}</span></span>
+    <span class="what"><span class="ttl">${esc(e.title)}</span>${e.details ? `<span class="cpt">${esc(e.details)}</span>` : ''}
+      <span class="meta">${EVENT_TAG}${e.startTime ? `<span>${esc(timeRange(e))}</span>` : ''}${e.location ? `<span>${esc(e.location)}</span>` : ''}${e.committee ? `<span>${esc(e.committee)}</span>` : ''}${assignedMeta('event', e.id)}</span></span>
+    ${coverPill(e)}
+  </button>`;
+}
+const itemRowHTML = (it) => (it.kind === 'event' ? eventRowHTML(it.x) : rowHTML(it.x));
+
+// The month grid's chip for a post or an event, and the pip that stands for it on a phone.
+function chipHTML(it) {
+  if (it.kind === 'event') {
+    const e = it.x, state = coverState(e);
+    const title = `Event: ${e.title}${e.startTime ? `, ${timeRange(e)}` : ''}${state === 'needs' ? '. Needs coverage' : state === 'covered' ? '. Covered' : ''}`;
+    return `<button class="chip ev${state === 'needs' ? ' needs' : ''}" data-act="event" data-id="${esc(e.id)}" title="${esc(title)}"><i class="mark"></i><span class="t"><span class="tm">${e.startTime ? esc(shortTime(e.startTime)) : 'Event'}</span> <span class="tt">${esc(e.title)}</span></span>${e.coverage ? ICON.cam : ''}</button>`;
+  }
+  const p = it.x;
+  return `<button class="chip k-${p.category}${p.status === 'posted' ? ' done' : ''}${p.format === 'story' ? ' story' : ''}" data-act="post" data-id="${esc(p.id)}" title="${esc(p.title)}"><i class="dot"></i><span class="t">${esc(p.title)}</span></button>`;
+}
+const pipHTML = (it) => (it.kind === 'event' ? '<i class="ev"></i>' : `<i class="k-${it.x.category}"></i>`);
 
 function emptyHTML(eyebrow, title, body, extra = '') {
   return `<div class="empty"><p class="eyebrow">${esc(eyebrow)}</p><h2>${esc(title)}</h2><p>${body}</p>${extra}</div>`;
@@ -216,7 +351,7 @@ function emptyHTML(eyebrow, title, body, extra = '') {
 const el = {
   demo: $('#gc-demo'), actions: $('#gc-actions'), countdown: $('#gc-countdown'), tabs: $('#gc-tabs'), badge: $('#gc-req-badge'),
   q: $('#gc-q'), search: $('#gc-search'), filters: $('#gc-filters'), cats: $('#gc-cats'), fProgram: $('#gc-f-program'),
-  fStatus: $('#gc-f-status'), layout: $('#gc-layout'), view: $('#gc-view'), rail: $('#gc-rail'),
+  fStatus: $('#gc-f-status'), work: $('#gc-work'), layout: $('#gc-layout'), view: $('#gc-view'), rail: $('#gc-rail'),
   drawer: $('#gc-drawer'), scrim: $('#gc-scrim'), toast: $('#gc-toast'), bar: $('#gc-bar')
 };
 
@@ -228,7 +363,7 @@ function buildFilters() {
 function renderDemoBar() {
   if (!DEMO) { el.demo.hidden = true; return; }
   el.demo.hidden = false;
-  const roles = [['staff', 'Media team'], ['chair', 'Chair'], ['member', 'Brother'], ['visitor', 'Visitor']];
+  const roles = [['staff', 'Media team'], ['chair', 'Chair'], ['media', 'Media committee'], ['member', 'Brother'], ['visitor', 'Visitor']];
   el.demo.innerHTML = `<div class="wrap demo-row">
     <p><b>Demo</b>Sample data. Your changes stay in this browser.</p>
     <div class="demo-ctl" role="group" aria-label="View the demo as"><span>View as</span>
@@ -241,10 +376,11 @@ function renderShell() {
   el.countdown.innerHTML = countdownHTML();
   renderDemoBar();
   let a = '';
+  const addEvent = canAddEvent() ? `<button class="btn" data-act="add-event">${ICON.plus}Add event</button>` : '';
   if (isStaff()) {
-    a = `<button class="btn primary" data-act="add-post">${ICON.plus}Add post</button><button class="btn" data-act="access">Manage access</button>`;
+    a = `<button class="btn primary" data-act="add-post">${ICON.plus}Add post</button>${addEvent}<button class="btn" data-act="access">Manage access</button>`;
   } else if (isChair()) {
-    a = `<button class="btn primary" data-act="request-new">${ICON.plus}Request a post</button>`;
+    a = `<button class="btn primary" data-act="request-new">${ICON.plus}Request a post</button>${addEvent}`;
   } else if (S.role === 'visitor' && S.account && !S.account.anonymous) {
     // Signed in with an email login that hasn't joined the media team yet.
     a = `<button class="btn primary" data-act="signin" data-mode="staff">Finish media team sign-in</button>
@@ -274,11 +410,25 @@ function renderShell() {
   el.filters.hidden = !showFilters;
   el.search.hidden = !showFilters;
   el.layout.classList.toggle('solo', !showFilters);
+  // The work lists: Needs coverage for the media committee, Assigned to me for the media committee
+  // and anyone who has something. A list its reader can no longer see turns itself off.
+  const mine = eventsOn() && signedIn() ? myAssignments().length : 0;
+  const showCover = eventsOn() && onMediaCommittee(), showMine = eventsOn() && (onMediaCommittee() || mine > 0);
+  if (!showCover) S.f.cover = false;
+  if (!showMine) S.f.mine = false;
+  const waiting = showCover ? S.events.filter(needsCover).length : 0;
+  el.work.hidden = !showCover && !showMine;
+  el.work.innerHTML = `${showCover ? `<button class="seg mini" data-act="work" data-work="cover" aria-pressed="${S.f.cover}">Needs coverage${S.loaded.events ? ` <span class="num">${waiting}</span>` : ''}</button>` : ''}${showMine ? `<button class="seg mini" data-act="work" data-work="mine" aria-pressed="${S.f.mine}">Assigned to me${S.loaded.events ? ` <span class="num">${mine}</span>` : ''}</button>` : ''}`;
+  // While a work list is on, the categories, program, and status don't apply, so they are set aside.
+  const off = working() ? ' disabled' : '';
   const counts = {};
   for (const p of S.posts) counts[p.category] = (counts[p.category] || 0) + 1;
-  el.cats.innerHTML = CATS.map((c) => `<button class="cat-toggle k-${c.key}" data-act="cat" data-cat="${c.key}" aria-pressed="${S.f.cats.has(c.key)}"><i class="dot"></i>${esc(c.label)}${S.loaded.posts ? ` <span class="n">${counts[c.key] || 0}</span>` : ''}</button>`).join('');
+  el.cats.innerHTML = CATS.map((c) => `<button class="cat-toggle k-${c.key}" data-act="cat" data-cat="${c.key}" aria-pressed="${S.f.cats.has(c.key)}"${off}><i class="dot"></i>${esc(c.label)}${S.loaded.posts ? ` <span class="n">${counts[c.key] || 0}</span>` : ''}</button>`).join('') +
+    // An event has no program and no status, so events step aside while either filter is set.
+    (eventsOn() ? `<button class="cat-toggle ev" data-act="cat" data-cat="event" aria-pressed="${S.f.events}"${off || (S.f.program || S.f.status ? ' disabled title="Events have no program or status. Clear those two filters to see events."' : '')}><i class="mark"></i>Events${S.loaded.events ? ` <span class="n">${S.events.length}</span>` : ''}</button>` : '');
   el.fProgram.value = S.f.program;
   el.fStatus.value = S.f.status;
+  el.fProgram.disabled = el.fStatus.disabled = working();
 }
 
 function render() {
@@ -324,26 +474,28 @@ function renderCalendar() {
   const { y, m } = S.ym;
   const first = new Date(y, m, 1), last = new Date(y, m + 1, 0);
   const start = addDays(first, -first.getDay()), end = addDays(last, 6 - last.getDay());
-  const vis = visiblePosts();
+  const vis = visibleItems();
   const byDate = new Map();
-  for (const p of vis) { if (!byDate.has(p.date)) byDate.set(p.date, []); byDate.get(p.date).push(p); }
+  for (const it of vis) { if (!byDate.has(it.date)) byDate.set(it.date, []); byDate.get(it.date).push(it); }
   const today = todayISO();
   const total = Math.round((end - start) / 86400000) + 1;
   let cells = '', i = 0;
   for (let d = new Date(start); d <= end; d = addDays(d, 1), i++) {
     const ds = iso(d), list = byDate.get(ds) || [];
     const cls = ['cell', d.getMonth() !== m && 'out', ds === today && 'today', ds === S.sel && 'sel', i >= total - 7 && 'lastrow'].filter(Boolean).join(' ');
-    const label = `${fmt(ds, { weekday: 'long', month: 'long', day: 'numeric' })}${list.length ? `, ${plural(list.length, 'post')}` : ''}`;
-    const chips = list.slice(0, 3).map((p) => `<button class="chip k-${p.category}${p.status === 'posted' ? ' done' : ''}${p.format === 'story' ? ' story' : ''}" data-act="post" data-id="${esc(p.id)}" title="${esc(p.title)}"><i class="dot"></i><span class="t">${esc(p.title)}</span></button>`).join('') +
+    const label = `${fmt(ds, { weekday: 'long', month: 'long', day: 'numeric' })}${list.length ? `, ${countItems(list)}` : ''}`;
+    const chips = list.slice(0, 3).map(chipHTML).join('') +
       (list.length > 3 ? `<button class="more" data-act="day" data-date="${ds}">+${list.length - 3} more</button>` : '');
-    const pips = list.slice(0, 6).map((p) => `<i class="k-${p.category}"></i>`).join('');
+    const pips = list.slice(0, 6).map(pipHTML).join('');
     cells += `<div class="${cls}">
       <button class="daynum" data-act="day" data-date="${ds}" aria-label="${esc(label)}">${d.getDate()}</button>
       <button class="cellhit" data-act="day" data-date="${ds}" aria-label="${esc(label)}"><span class="n">${d.getDate()}</span><span class="pips">${pips}</span></button>
       <div class="chips">${chips}</div></div>`;
   }
   const monthLabel = first.toLocaleDateString('en-US', { month: 'long' });
-  const selList = vis.filter((p) => p.date === S.sel);
+  const selList = vis.filter((it) => it.date === S.sel);
+  // A chair cannot add an event on a day that has passed, so his button waits for today or later.
+  const dayButtons = `${isStaff() ? `<button class="btn small" data-act="add-post" data-date="${S.sel}">${ICON.plus}Add a post on this day</button>` : ''}${canAddEvent() && (isStaff() || S.sel >= today) ? `<button class="btn small" data-act="add-event" data-date="${S.sel}">${ICON.plus}Add an event on this day</button>` : ''}`;
   el.view.innerHTML = `
     <div class="monthbar">
       <h2>${esc(monthLabel)} <span>${y}</span></h2>
@@ -359,33 +511,48 @@ function renderCalendar() {
     </div>
     <div class="daypanel" id="gc-daypanel" role="region" aria-label="Selected day">
       <div class="sectionhead"><h3>${esc(fmt(S.sel, { weekday: 'long', month: 'long', day: 'numeric' }))}</h3>
-        ${isStaff() ? `<button class="btn small" data-act="add-post" data-date="${S.sel}">${ICON.plus}Add a post on this day</button>` : ''}</div>
-      ${selList.length ? `<div class="list">${selList.map(rowHTML).join('')}</div>`
-        : `<p class="muted m0">${filtersActive() ? 'Nothing on this day matches the current filters.' : 'Nothing scheduled for this day.'}</p>`}
+        ${dayButtons ? `<div class="btnrow">${dayButtons}</div>` : ''}</div>
+      ${selList.length ? `<div class="list">${selList.map(itemRowHTML).join('')}</div>`
+        : `<p class="muted m0">${S.f.cover ? 'No event on this day is waiting on coverage.' : S.f.mine ? 'Nothing on this day is assigned to you.' : filtersActive() ? 'Nothing on this day matches the current filters.' : 'Nothing scheduled for this day.'}</p>`}
     </div>`;
 }
 
 // ---------------------------------------------------------------- agenda
+// What the agenda lists: everything the filters leave, from today on unless earlier dates are shown.
+// The exports use the same list, so a download always matches the screen.
+function agendaList() { const t = todayISO(); return visibleItems().filter((it) => S.f.past || it.date >= t); }
+// The agenda's words say what is in it: posts, events, or both.
+const agendaNoun = () => (!eventsShown() ? 'posts' : S.f.cover || (!working() && !S.f.cats.size) ? 'events' : 'posts and events');
+
 function renderAgenda() {
-  const t = todayISO();
-  const list = visiblePosts().filter((p) => S.f.past || p.date >= t);
+  const list = agendaList();
   const groups = new Map();
-  for (const p of list) { const k = p.date.slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
+  for (const it of list) { const k = it.date.slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); }
   let body = '';
   for (const [k, arr] of groups) {
     const [yy, mm] = k.split('-').map(Number);
-    body += `<h3 class="mhead">${esc(new Date(yy, mm - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }))}</h3><div class="list">${arr.map(rowHTML).join('')}</div>`;
+    body += `<h3 class="mhead">${esc(new Date(yy, mm - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }))}</h3><div class="list">${arr.map(itemRowHTML).join('')}</div>`;
   }
+  const clear = '<div class="btns"><button class="btn" data-act="clear-filters">Clear filters</button></div>';
   if (!list.length) {
-    body = S.posts.length
-      ? emptyHTML('Agenda', 'No posts match', 'Try another category, program, or status, or clear the search.', '<div class="btns"><button class="btn" data-act="clear-filters">Clear filters</button></div>')
-      : emptyHTML('Agenda', 'No posts yet', isStaff() ? 'Add the first post with Add post.' : 'Posts appear here as the media team adds them.');
+    if (S.f.cover) {
+      body = S.f.q.trim() ? emptyHTML('Agenda', 'No events match', 'No event that needs coverage matches the search.', clear)
+        : emptyHTML('Agenda', 'Nothing needs coverage', 'Every upcoming event that asked for the media committee has someone on it.', clear);
+    } else if (S.f.mine) {
+      body = S.f.q.trim() ? emptyHTML('Agenda', 'Nothing matches', 'Nothing assigned to you matches the search.', clear)
+        : emptyHTML('Agenda', S.f.past ? 'Nothing is assigned to you' : 'Nothing coming up is assigned to you', `When the media team assigns you a post or an event, it shows here.${S.f.past ? '' : ' Tick Show earlier posts and events to see what has passed.'}`, clear);
+    } else {
+      body = S.posts.length || S.events.length
+        ? emptyHTML('Agenda', `No ${agendaNoun().replace(' and ', ' or ')} match`, 'Try another category, program, or status, or clear the search.', clear)
+        : emptyHTML('Agenda', 'Nothing on the calendar yet', isStaff() ? 'Add the first post with Add post.' : 'Posts and events appear here as they are added.');
+    }
   }
+  const heading = S.f.cover ? 'Needs coverage' : S.f.mine ? (S.f.past ? 'Everything assigned to you' : 'Assigned to you') : S.f.past ? `All ${agendaNoun()}` : 'Coming up';
   el.view.innerHTML = `
     <div class="agendabar">
-      <h2>${S.f.past ? 'All posts' : 'Coming up'}</h2>
+      <h2>${heading}</h2>
       <div class="agenda-actions">
-        <label class="toggle"><input type="checkbox" id="gc-past" data-act="past"${S.f.past ? ' checked' : ''}>Show earlier posts</label>
+        ${S.f.cover ? '' : `<label class="toggle"><input type="checkbox" id="gc-past" data-act="past"${S.f.past ? ' checked' : ''}>Show earlier ${agendaNoun()}</label>`}
         ${list.length ? `<button class="btn small" data-act="export" data-kind="csv">${ICON.down}Spreadsheet</button><button class="btn small" data-act="export" data-kind="ics">${ICON.down}Calendar file</button>` : ''}
       </div>
     </div>${body}`;
@@ -917,6 +1084,26 @@ function renderGuide() {
       </ul>
     </div>
     <div>
+      <h3>Events and coverage</h3>
+      <p>An event is something the chapter is doing, with its date, time, and place. Events sit on the calendar beside the posts and carry a diamond in place of a category dot. An event is not a post: to get something posted, a chair still sends a request.</p>
+      <ul>
+        <li><b>Who adds them:</b> committee chairs and the media team, with Add event. An event shows on the calendar right away.</li>
+        <li><b>Changing one:</b> a chair can change or delete the events he added. The media team can change any event.</li>
+        <li><b>Asking for coverage:</b> tick the box that says you need the media committee to shoot the event, choose photos, video, or both, and say what to capture. The media team gets an email.</li>
+        <li><b>What you see:</b> the event shows Needs coverage until someone is assigned. Then it shows Covered.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Assignments</h3>
+      <p>The media team assigns posts and event coverage to people on the media committee. That is the media team itself, plus the Brothers the media team adds in Manage access.</p>
+      <ul>
+        <li><b>More than one person</b> can be on the same post or event, each with his own note.</li>
+        <li><b>He gets an email</b> when he is assigned, if the calendar has his address. It comes from his Brother directory record, or from his login if he is on the media team.</li>
+        <li><b>Finding yours:</b> anything you have is marked Assigned to you. Assigned to me, beside the filters, lists all of it.</li>
+        <li><b>On the media committee:</b> a Brother keeps signing in with his name and PIN. He sees which events still need coverage, and he gets no media team powers.</li>
+      </ul>
+    </div>
+    <div>
       <h3>Why three weeks</h3>
       <p>Three weeks covers design, review, and scheduling across Instagram, Threads, X, gil1906.org, and Substack, with room for district or region approval when a flyer needs it. Shorter notice is still welcome; the media team will tell you whether it can run.</p>
       <h3>Photos of young people</h3>
@@ -932,7 +1119,7 @@ function renderGuide() {
         <li><b>Media team:</b> sign in with your email and password.</li>
       </ul>
       <h3 class="mt-gap">Who sees what</h3>
-      <p>Only brothers who sign in can see the calendar. Brothers can view every post. Committee chairs also send requests, attach files, and follow their requests through review. The media team edits the calendar, reviews requests, decides who is a chair, and sees how each post did on Instagram and Threads.</p>
+      <p>Only brothers who sign in can see the calendar. Brothers can view every post and event, and who is assigned to each. Committee chairs also send requests, attach files, follow their requests through review, and add their committee's events. The media team edits the calendar, reviews requests, assigns posts and coverage, decides who is a chair and who is on the media committee, and sees how each post did on Instagram and Threads.</p>
       <p>For access or questions, contact ${esc(CONTACT)}.</p>
     </div>
     <div>
@@ -941,7 +1128,8 @@ function renderGuide() {
     </div>
     <div>
       <h3>Categories</h3>
-      <ul class="legend">${CATS.map((c) => `<li class="k-${c.key}"><i class="dot"></i><span><b>${esc(c.label)}.</b> ${esc(c.desc)}</span></li>`).join('')}</ul>
+      <ul class="legend">${CATS.map((c) => `<li class="k-${c.key}"><i class="dot"></i><span><b>${esc(c.label)}.</b> ${esc(c.desc)}</span></li>`).join('')}
+        <li><i class="mark"></i><span><b>Events.</b> What the chapter is doing, added by chairs and the media team. An event has no category.</span></li></ul>
     </div>
     <div class="wide">
       <h3>The four national programs</h3>
@@ -957,21 +1145,39 @@ function renderGuide() {
 
 // ---------------------------------------------------------------- rail
 function renderRail() {
-  const legend = `<div class="panel"><h3>Categories</h3><ul class="legend">${CATS.map((c) => `<li class="k-${c.key}"><i class="dot"></i><span>${esc(c.label)}</span></li>`).join('')}</ul></div>`;
+  const legend = `<div class="panel"><h3>Categories</h3><ul class="legend">${CATS.map((c) => `<li class="k-${c.key}"><i class="dot"></i><span>${esc(c.label)}</span></li>`).join('')}${eventsOn() ? '<li><i class="mark"></i><span>Events</span></li>' : ''}</ul></div>`;
   if (!signedIn() || !S.loaded.posts) { el.rail.innerHTML = legend; return; }
   const t = todayISO(), horizon = iso(addDays(new Date(), 14));
-  const up = visiblePosts().filter((p) => p.date >= t && p.date <= horizon);
+  // One line in a rail list, for a post or an event.
+  const upItem = (it) => (it.kind === 'event'
+    ? `<li><button data-act="event" data-id="${esc(it.x.id)}"><span class="ud">${esc(fmt(it.date, { weekday: 'short', day: 'numeric' }))}</span><span class="ut"><i class="mark"></i><span>${esc(it.x.title)}${it.x.startTime ? ` <span class="tm">${esc(shortTime(it.x.startTime))}</span>` : ''}</span></span></button></li>`
+    : `<li><button data-act="post" data-id="${esc(it.x.id)}"><span class="ud">${esc(fmt(it.date, { weekday: 'short', day: 'numeric' }))}</span><span class="ut k-${it.x.category}"><i class="dot"></i><span>${esc(it.x.title)}</span></span></button></li>`);
+  const up = visibleItems().filter((it) => it.date >= t && it.date <= horizon);
   const weekEnd = iso(addDays(new Date(), 7));
   const thisWeek = S.posts.filter((p) => p.date >= t && p.date <= weekEnd).length;
   const waiting = S.posts.filter((p) => p.status === 'needs-info' && p.date >= t).length;
   let html = `<div class="panel"><h3>Next two weeks</h3>
-    ${up.length ? `<ul class="up">${up.slice(0, 9).map((p) => `<li><button data-act="post" data-id="${esc(p.id)}"><span class="ud">${esc(fmt(p.date, { weekday: 'short', day: 'numeric' }))}</span><span class="ut k-${p.category}"><i class="dot"></i><span>${esc(p.title)}</span></span></button></li>`).join('')}</ul>${up.length > 9 ? `<p class="mt8"><button class="btn small quiet" data-act="view" data-view="agenda">See all ${up.length} in Agenda</button></p>` : ''}`
-      : `<p>Nothing in the next two weeks${filtersActive() ? ' with these filters' : ''}.</p>`}</div>`;
+    ${up.length ? `<ul class="up">${up.slice(0, 9).map(upItem).join('')}</ul>${up.length > 9 ? `<p class="mt8"><button class="btn small quiet" data-act="view" data-view="agenda">See all ${up.length} in Agenda</button></p>` : ''}`
+      : `<p>${S.f.cover ? 'No event in the next two weeks is waiting on coverage.' : S.f.mine ? 'Nothing in the next two weeks is assigned to you.' : `Nothing in the next two weeks${filtersActive() ? ' with these filters' : ''}.`}</p>`}</div>`;
+  // Assigned to you: for the media committee, and for anyone else who has something. It lists what is
+  // still to come, whatever the filters say.
+  if (eventsOn()) {
+    const mineKeys = new Set(myAssignments().map((a) => (a.postId ? `post:${a.postId}` : `event:${a.eventId}`)));
+    if (onMediaCommittee() || mineKeys.size) {
+      const mine = [...S.events.map((x) => ({ kind: 'event', date: x.date, x })), ...S.posts.map((x) => ({ kind: 'post', date: x.date, x }))]
+        .filter((it) => it.date >= t && mineKeys.has(`${it.kind}:${it.x.id}`)).sort((a, b) => a.date.localeCompare(b.date));
+      html += `<div class="panel" id="gc-mine"><h3>Assigned to you</h3>
+        ${mine.length ? `<ul class="up">${mine.slice(0, 5).map(upItem).join('')}</ul>${mineKeys.size > Math.min(mine.length, 5) ? `<p class="mt8"><button class="btn small quiet" data-act="work" data-work="mine" data-on="1">See everything assigned to you</button></p>` : ''}`
+          : `<p>Nothing coming up is assigned to you.</p>${mineKeys.size ? '<p><button class="btn small quiet" data-act="work" data-work="mine" data-on="1">See what you had before</button></p>' : ''}`}</div>`;
+    }
+  }
   if (isStaff()) {
     const newCount = S.requests.filter((r) => r.status === 'new').length;
+    const uncovered = eventsOn() ? S.events.filter(needsCover).length : 0;
     html += `<div class="panel"><h3>Desk</h3>
       <div class="stats"><div class="stat"><b>${thisWeek}</b><span>posts in 7 days</span></div><div class="stat"><b>${newCount}</b><span>new requests</span></div></div>
       <p>${waiting ? `${plural(waiting, 'upcoming post')} marked Needs info.` : 'No upcoming posts are waiting on info.'}</p>
+      ${eventsOn() ? `<p id="gc-desk-cover">${uncovered ? `<button class="btn small link" data-act="work" data-work="cover" data-on="1">${uncovered === 1 ? '1 event needs coverage' : `${uncovered} events need coverage`}</button>` : 'No upcoming events are waiting on coverage.'}</p>` : ''}
       <button class="btn small" data-act="view" data-view="requests">Review requests</button></div>`;
   } else if (isChair()) {
     const mine = S.requests.filter(isMine);
@@ -1002,13 +1208,20 @@ function drawerHead(eyebrow, title) {
   return `<div class="dhead"><div><p class="eyebrow">${eyebrow}</p><h2 id="gc-drawer-title" tabindex="-1">${esc(title)}</h2></div><button type="button" class="iconbtn" data-act="close" aria-label="Close">${ICON.close}</button></div>`;
 }
 
+// How to find a drawer's trigger again after the page has been redrawn underneath it, so focus can go
+// back to the same button when the drawer closes.
+function triggerSelector(t) {
+  if (!t || !t.dataset || !t.dataset.act) return '';
+  return `[data-act="${CSS.escape(t.dataset.act)}"]` + ['id', 'date', 'view', 'work'].filter((k) => t.dataset[k]).map((k) => `[data-${k}="${CSS.escape(t.dataset[k])}"]`).join('');
+}
+
 function openDrawer(type, data, trigger) {
   S.drawer = { type, data, snap: '' };
   if (type === 'request-new' || type === 'request-edit') {
     const r = type === 'request-edit' ? S.reqById.get(data) : null;
     S.drawer.files = { kept: r ? r.files.map((f) => ({ ...f })) : [], added: [], removed: [] };
   }
-  if (trigger) S.lastTrigger = trigger;
+  if (trigger) { S.lastTrigger = trigger; S.lastTriggerSel = triggerSelector(trigger); }
   el.scrim.hidden = false;
   el.drawer.hidden = false;
   document.body.style.overflow = 'hidden';
@@ -1022,26 +1235,38 @@ function closeDrawer() {
   el.drawer.innerHTML = '';
   document.body.style.overflow = '';
   document.documentElement.classList.remove('gc-drawer-open');
-  const t = S.lastTrigger;
+  const t = S.lastTrigger, sel = S.lastTriggerSel;
   S.lastTrigger = null;
-  if (t && document.body.contains(t)) t.focus();
+  S.lastTriggerSel = '';
+  // The button that opened the drawer, or the one now standing where it was.
+  const back = t && document.body.contains(t) ? t : (sel ? document.querySelector(`.gc-main ${sel}`) : null);
+  if (back) back.focus();
   else el.view.focus({ preventScroll: true });
 }
 const drawerItem = () => {
   const { type, data } = S.drawer;
   if (type === 'post') return S.postsById.get(data);
+  if (type === 'event') return S.eventsById.get(data);
   if (type === 'request') return S.reqById.get(data);
   if (type === 'social') return S.results.posts.find((s) => socialKey(s) === data) || null;
   return null;
 };
-// After a refresh, redraw an open post or request only if it changed, so focus and scroll stay put.
+// What an open drawer shows, as text: the item, and for a post or an event who has it and who it
+// could go to.
+function drawerSnap() {
+  const item = drawerItem();
+  if (!item) return '';
+  const { type, data } = S.drawer;
+  return JSON.stringify(type === 'post' || type === 'event' ? [item, assignedTo(type, data), isStaff() ? S.team : null] : item);
+}
+// After a refresh, redraw an open post, event, or request only if it changed, so focus and scroll stay put.
 function refreshDrawer() {
   if (!S.drawer) return;
   const { type } = S.drawer;
-  if (type !== 'post' && type !== 'request' && type !== 'social') return;
+  if (type !== 'post' && type !== 'event' && type !== 'request' && type !== 'social') return;
   const item = drawerItem();
-  if (!item) { closeDrawer(); toast(type === 'post' ? 'That post was removed.' : type === 'social' ? 'That post is no longer in the results.' : 'That request was removed.'); return; }
-  if (JSON.stringify(item) === S.drawer.snap || el.drawer.querySelector('[data-pending]')) return;
+  if (!item) { closeDrawer(); toast(type === 'post' ? 'That post was removed.' : type === 'event' ? 'That event was removed.' : type === 'social' ? 'That post is no longer in the results.' : 'That request was removed.'); return; }
+  if (drawerSnap() === S.drawer.snap || el.drawer.querySelector('[data-pending]')) return;
   drawDrawer(false);
 }
 
@@ -1050,13 +1275,14 @@ function drawDrawer(focus) {
   let html = '';
   if (type === 'post') html = postView(S.postsById.get(data));
   else if (type === 'post-edit') html = postForm(data);
+  else if (type === 'event') html = eventView(S.eventsById.get(data));
+  else if (type === 'event-edit') html = eventForm(data);
   else if (type === 'request-new' || type === 'request-edit') html = requestForm(type === 'request-edit' ? S.reqById.get(data) : null);
   else if (type === 'request') html = requestView(S.reqById.get(data));
   else if (type === 'signin') html = signinView();
   else if (type === 'access') html = accessView();
   else if (type === 'social') html = socialView(data);
-  const item = drawerItem();
-  S.drawer.snap = item ? JSON.stringify(item) : '';
+  S.drawer.snap = drawerSnap();
   el.drawer.innerHTML = html;
   if (type === 'request-new' || type === 'request-edit') updateLeadHint();
   if (type === 'post' || type === 'request') hydrateFiles();
@@ -1083,6 +1309,7 @@ function postView(p) {
     </dl>
     ${p.caption ? `<div class="block"><h4>Caption</h4><div class="caption" id="gc-caption-text">${esc(p.caption)}</div><div><button type="button" class="btn small" data-act="copy" data-target="gc-caption-text">Copy caption</button></div></div>` : ''}
     ${p.notes ? `<div class="block"><h4>Notes</h4><p>${esc(p.notes)}</p></div>` : ''}
+    ${assignBlock('post', p.id)}
     ${req ? `<div class="block"><h4>From a request</h4><p>${esc(req.contactName || 'A chair')}, ${esc(req.committee)}. <button type="button" class="btn small link" data-act="req" data-id="${esc(req.id)}">Open request</button></p></div>` : ''}
     ${req && req.files.length && (isStaff() || isMine(req)) ? filesBlock(req.files, 'Files from the request') : ''}
     ${postResultsBlock(p)}
@@ -1095,6 +1322,100 @@ function postView(p) {
   </div>`;
 }
 
+// ---------------------------------------------------------------- assignments and events
+// Who has a post or an event, in its drawer. Everyone signed in sees the names and notes. The media
+// team also gets a picker, a note, and Assign, and can take a person off. Assigning is its own
+// action, apart from the post editor, which saves the whole post.
+function assignBlock(kind, id, title = 'Assigned to') {
+  if (!eventsOn()) return '';
+  const list = assignedTo(kind, id);
+  if (!list.length && !isStaff()) return '';
+  const people = list.length
+    ? `<ul class="assignees">${list.map((a) => `<li class="assignee"><span class="an"><b>${esc(a.name)}</b>${isMyAssignment(a) ? ' <span class="yours">Assigned to you</span>' : ''}</span>
+        ${a.note ? `<span class="anote">${esc(a.note)}</span>` : ''}
+        ${isStaff() ? `<button type="button" class="btn small quiet" data-act="unassign" data-id="${esc(a.id)}" aria-label="Remove ${esc(a.name)}">Remove</button>` : ''}</li>`).join('')}</ul>`
+    : '<p class="muted">No one yet.</p>';
+  let picker = '';
+  if (isStaff()) {
+    const has = new Set(list.map((a) => (a.staffId ? `staff:${a.staffId}` : `member:${a.memberId}`)));
+    const open = (S.team || []).filter((x) => !has.has(`${x.kind}:${x.id}`));
+    const group = (label, k) => { const g = open.filter((x) => x.kind === k); return g.length ? `<optgroup label="${label}">${g.map((x) => `<option value="${esc(`${x.kind}:${x.id}`)}">${esc(x.name)}${x.hasEmail ? '' : ' (no email on file)'}</option>`).join('')}</optgroup>` : ''; };
+    picker = !S.team ? '<p class="hint">The list of people to assign could not load. Reload the page to try again.</p>'
+      : !open.length ? `<p class="hint">${S.team.length ? 'Everyone on the media committee has this one.' : 'No one is on the media committee yet.'} Add Brothers in Manage access.</p>`
+      : `<div class="assign" id="gc-assign">
+          <div class="field"><label for="gc-assign-who">Assign to</label><select id="gc-assign-who"><option value="">Choose someone</option>${group('Media team', 'staff')}${group('Brothers on the media committee', 'member')}</select></div>
+          <div class="field"><label for="gc-assign-note">Note for him</label><input type="text" id="gc-assign-note" maxlength="300" autocomplete="off" placeholder="Optional"></div>
+          <button type="button" class="btn small primary" data-act="assign" data-kind="${kind}" data-id="${esc(id)}">Assign</button>
+        </div>`;
+  }
+  return `<div class="block" id="gc-assigned"><h4>${esc(title)}</h4>${people}${picker}</div>`;
+}
+
+function eventView(e) {
+  if (!e) return '';
+  const day = longDate(e.date);
+  return `${drawerHead(esc(day), e.title)}
+  <div class="dbody">
+    <div class="tags">${EVENT_TAG}${coverPill(e)}</div>
+    <dl class="kv">
+      <dt>When</dt><dd>${esc(day)}${e.startTime ? `, ${esc(timeRange(e))}` : ''}</dd>
+      ${e.location ? `<dt>Where</dt><dd>${esc(e.location)}</dd>` : ''}
+      <dt>Committee</dt><dd>${esc(e.committee || 'Not given')}</dd>
+      <dt>Added by</dt><dd>${esc(e.contactName || 'Not given')}</dd>
+      ${linkLine('Link', e.link)}
+    </dl>
+    ${e.details ? `<div class="block"><h4>Details</h4><p>${esc(e.details)}</p></div>` : ''}
+    ${e.coverage ? `<div class="block"><h4>Coverage</h4><p>${esc(e.committee || 'The committee')} asked the media committee for ${esc(kindsText(e.coverageKinds).toLowerCase() || 'coverage')}.</p>
+      ${e.coverageNote ? `<p class="note">${esc(e.coverageNote)}</p>` : ''}</div>` : ''}
+    ${assignBlock('event', e.id, e.coverage ? 'Assigned to' : 'Coverage')}
+  </div>
+  <div class="dfoot">
+    ${canEditEvent(e) ? `<button type="button" class="btn" data-act="edit-event" data-id="${esc(e.id)}">Edit</button>` : ''}
+    <button type="button" class="btn quiet" data-act="close">Close</button>
+  </div>`;
+}
+
+function eventForm(data) {
+  const existing = data && data.id ? S.eventsById.get(data.id) : null;
+  const today = todayISO();
+  let date = (data && data.date) || S.sel || today;
+  // A chair's events start today or later.
+  if (!existing && isChair() && date < today) date = today;
+  const pre = existing || Object.assign(normEvent({ id: 'new' }), { title: '', date, contactName: isChair() ? S.me.name : '', committee: isChair() ? S.me.committee || '' : '' });
+  const editing = !!existing;
+  return `<form class="dform" id="gc-form" data-kind="event" data-id="${esc(editing ? existing.id : '')}" novalidate>
+    ${drawerHead(editing ? 'Edit event' : 'New event', editing ? existing.title : 'Add an event')}
+    <div class="dbody">
+      ${fieldHTML('e-title', 'Event name', inputHTML('e-title', 'text', pre.title, 'required maxlength="120" data-autofocus'), editing ? '' : 'It shows on the calendar for every Brother as soon as you add it.', true)}
+      <div class="grid3">
+        ${fieldHTML('e-date', 'Date', inputHTML('e-date', 'date', pre.date, `required${isChair() ? ` min="${editing && pre.date < today ? pre.date : today}"` : ''}`), '', true)}
+        ${fieldHTML('e-start', 'Starts', inputHTML('e-start', 'time', pre.startTime, 'step="300"'))}
+        ${fieldHTML('e-end', 'Ends', inputHTML('e-end', 'time', pre.endTime, 'step="300"'))}
+      </div>
+      ${fieldHTML('e-location', 'Where', inputHTML('e-location', 'text', pre.location, 'maxlength="160"'))}
+      <div class="grid2">
+        ${fieldHTML('e-committee', 'Committee', `<select id="e-committee" name="e-committee" required><option value="">Choose the committee</option>${committeeOpts(pre.committee).map((c) => `<option${c.key === pre.committee ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`, '', true)}
+        ${fieldHTML('e-name', 'Your name', inputHTML('e-name', 'text', pre.contactName, 'required maxlength="80" autocomplete="name"'), '', true)}
+      </div>
+      ${fieldHTML('e-details', 'Details', areaHTML('e-details', pre.details, 'maxlength="2000"'), 'Who it is for, what happens, and anything Brothers should know.')}
+      ${fieldHTML('e-link', 'Link', inputHTML('e-link', 'url', pre.link, 'placeholder="https://"'), 'RSVP, tickets, or registration.')}
+      <label class="tick"><input type="checkbox" id="e-coverage" name="e-coverage"${pre.coverage ? ' checked' : ''}><span>We need the media committee to shoot this event.</span></label>
+      <div class="covbox" id="gc-coverage-box"${pre.coverage ? '' : ' hidden'}>
+        ${checksHTML('e-kinds', 'What do you need?', COVERAGE, pre.coverageKinds)}
+        ${fieldHTML('e-note', 'What should they capture?', areaHTML('e-note', pre.coverageNote, 'maxlength="800" class="ta-mid"'), 'For example: the award presentation, a group photo, and short clips for a reel.')}
+        <p class="hint">The media team gets an email and assigns someone.</p>
+      </div>
+      <p class="err" id="gc-form-err" role="alert" hidden></p>
+    </div>
+    <div class="dfoot" id="gc-dfoot">
+      ${editing ? `<button type="button" class="btn danger" data-act="delete-event" data-id="${esc(existing.id)}">Delete</button><span class="spacer"></span>` : ''}
+      <button type="button" class="btn quiet" data-act="close">Cancel</button>
+      <button type="submit" class="btn primary">${editing ? 'Save changes' : 'Add event'}</button>
+    </div>
+  </form>`;
+}
+
+// ---------------------------------------------------------------- post editor
 function postForm(data) {
   const existing = data && data.id ? S.postsById.get(data.id) : null;
   const pre = existing || Object.assign(normPost({ id: 'new' }), { date: (data && data.date) || S.sel || todayISO(), platforms: ['instagram', 'threads'], committee: 'Media' }, (data && data.prefill) || {});
@@ -1385,6 +1706,7 @@ function accessView() {
       let act = `${m.chair
         ? `<button type="button" class="btn small" data-act="m-viewer" data-id="${esc(m.id)}">Make viewer</button>`
         : `<button type="button" class="btn small" data-act="m-chair" data-id="${esc(m.id)}">Make chair</button>`}
+        ${eventsOn() ? `<button type="button" class="btn small" data-act="${m.media ? 'm-media-off' : 'm-media'}" data-id="${esc(m.id)}">${m.media ? 'Remove from media committee' : 'Add to media committee'}</button>` : ''}
         <button type="button" class="btn small" data-act="m-reset" data-id="${esc(m.id)}">Reset PIN</button><button type="button" class="btn small danger" data-act="m-remove" data-id="${esc(m.id)}">Remove</button>`;
       if (pending === 'chair') {
         act = `<label class="sr" for="gc-chair-${esc(m.id)}">Committee ${esc(m.name)} chairs</label>
@@ -1394,11 +1716,11 @@ function accessView() {
         act = `<label class="sr" for="gc-pin-${esc(m.id)}">New PIN for ${esc(m.name)}</label><input id="gc-pin-${esc(m.id)}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="New PIN">
           <button type="button" class="btn small primary" data-act="m-reset-save" data-id="${esc(m.id)}">Save PIN</button><button type="button" class="btn small quiet" data-act="m-cancel">Cancel</button>`;
       } else if (pending === 'remove') {
-        act = `<span class="person-meta">Remove ${esc(m.name)}? Their requests stay.</span><button type="button" class="btn small quiet" data-act="m-cancel">Keep</button><button type="button" class="btn small danger" data-act="m-remove-confirm" data-id="${esc(m.id)}">Remove</button>`;
+        act = `<span class="person-meta">Remove ${esc(m.name)}? ${eventsOn() ? 'His requests and events stay. Anything assigned to him comes off.' : 'Their requests stay.'}</span><button type="button" class="btn small quiet" data-act="m-cancel">Keep</button><button type="button" class="btn small danger" data-act="m-remove-confirm" data-id="${esc(m.id)}">Remove</button>`;
       }
-      const meta = [m.chair ? (m.committee ? `${m.committee} chair` : 'Chair') : m.committee, m.createdAt && `joined ${dateOf(m.createdAt)}`, m.lastSeenAt && `last sign-in ${dateOf(m.lastSeenAt)}`, m.chair || m.requests ? plural(m.requests, 'request') : ''].filter(Boolean).join(' · ');
+      const meta = [m.chair ? (m.committee ? `${m.committee} chair` : 'Chair') : m.committee, m.createdAt && `joined ${dateOf(m.createdAt)}`, m.lastSeenAt && `last sign-in ${dateOf(m.lastSeenAt)}`, m.chair || m.requests ? plural(m.requests, 'request') : '', m.media && !m.hasEmail ? 'no email on file' : ''].filter(Boolean).join(' · ');
       return `<div class="person">
-        <div class="person-top"><span class="person-name">${esc(m.name)}</span><span class="tagrow">${m.chair ? '<span class="pill s-posted">Chair</span>' : '<span class="pill s-planned">Viewer</span>'}${m.locked ? '<span class="pill s-locked">Locked</span>' : ''}</span></div>
+        <div class="person-top"><span class="person-name">${esc(m.name)}</span><span class="tagrow">${m.chair ? '<span class="pill s-posted">Chair</span>' : '<span class="pill s-planned">Viewer</span>'}${m.media ? '<span class="pill s-in-design">Media committee</span>' : ''}${m.locked ? '<span class="pill s-locked">Locked</span>' : ''}</span></div>
         <span class="person-meta">${esc(meta)}</span>
         <div class="person-act">${act}</div></div>`;
     }).join('')}</div>`;
@@ -1417,6 +1739,7 @@ function accessView() {
     <div class="block">
       <h4>Brothers and chairs${A.members ? ` (${A.members.length})` : ''}</h4>
       <p class="hint">A chair joins like any brother, then you make him chair here. Reset a PIN when someone forgets it and tell him the new one privately. Remove signs a brother out; his requests stay.</p>
+      ${eventsOn() ? '<p class="hint">Add a Brother to the media committee so you can assign him posts and event coverage. He keeps signing in with his name and PIN, and he gets no media team powers. He is emailed about an assignment only if his Brother directory record has an email. Taking him off stops new assignments and leaves the ones he has.</p>' : ''}
       ${people}
     </div>
     <div class="divider"></div>
@@ -1462,6 +1785,16 @@ function collectRequest(form) {
     youth: !!fd.get('r-youth'), releases: !!fd.get('r-releases')
   };
 }
+function collectEvent(form) {
+  const fd = new FormData(form);
+  const v = (k) => String(fd.get(k) || '').trim();
+  const coverage = !!fd.get('e-coverage');
+  return {
+    title: v('e-title').replace(/\s+/g, ' '), date: v('e-date'), startTime: v('e-start'), endTime: v('e-end'), location: v('e-location'),
+    committee: v('e-committee'), contactName: v('e-name'), details: v('e-details'), link: v('e-link'),
+    coverage, coverageKinds: coverage ? fd.getAll('e-kinds').map(String) : [], coverageNote: coverage ? v('e-note') : ''
+  };
+}
 function formError(msg, focusId, errId = 'gc-form-err') {
   const err = $('#' + errId, el.drawer);
   if (err) { err.textContent = msg; err.hidden = false; }
@@ -1500,7 +1833,92 @@ async function submitPost(form) {
   const dd = parse(p.date);
   S.ym = { y: dd.getFullYear(), m: dd.getMonth() };
   toast(existing ? 'Post saved' : fromRequest ? 'Request added to the calendar' : 'Post added');
-  if (existing) { S.drawer = { type: 'post', data: p.id, snap: '' }; drawDrawer(true); } else closeDrawer();
+  // Redraw the page first, so the drawer hands focus back to a button that is still there.
+  if (existing) { S.drawer = { type: 'post', data: p.id, snap: '' }; drawDrawer(true); render(); } else { render(); closeDrawer(); }
+}
+
+// The checks run in the database's order and use its words (cal_private.event_from_json), so a chair
+// reads the same sentence whichever side catches it.
+async function submitEvent(form) {
+  const d = collectEvent(form);
+  const time = (t) => !t || /^\d{2}:\d{2}$/.test(t);
+  if (d.date && !parse(d.date)) return formError('Use a real date for the event.', 'e-date');
+  if (!time(d.startTime) || !time(d.endTime)) return formError('Use real times, like 7:00 PM.', time(d.startTime) ? 'e-end' : 'e-start');
+  if (d.title.length < 3) return formError("Add the event's name.", 'e-title');
+  if (d.title.length > 120) return formError('Keep the event name under 120 characters.', 'e-title');
+  if (!d.date) return formError('Choose a date.', 'e-date');
+  if (d.endTime && !d.startTime) return formError('Add a start time, or clear the end time.', 'e-start');
+  if (d.location.length > 160) return formError('Keep the place under 160 characters.', 'e-location');
+  if (d.committee.length < 2) return formError('Choose the committee.', 'e-committee');
+  if (d.committee.length > 60) return formError('Keep the committee name under 60 characters.', 'e-committee');
+  if (d.contactName.length < 2) return formError('Add your name.', 'e-name');
+  if (d.contactName.length > 80) return formError('Keep your name under 80 characters.', 'e-name');
+  if (d.details.length > 2000) return formError('Keep the details under 2,000 characters.', 'e-details');
+  if (d.link && (!/^https?:\/\/\S+$/i.test(d.link) || !safeUrl(d.link))) return formError('Links need to start with https://.', 'e-link');
+  if (d.coverage && !d.coverageKinds.length) return formError('Choose what you need: photos, video, or both.', '');
+  if (d.coverageKinds.some((k) => !COV[k])) return formError('Choose photos or video from the list.', '');
+  if (d.coverageNote.length > 800) return formError('Keep the note for the media committee under 800 characters.', 'e-note');
+  const existing = form.dataset.id ? S.eventsById.get(form.dataset.id) : null;
+  // A chair's events start today or later; an event already on a past date can keep it.
+  if (isChair() && d.date < todayISO() && (!existing || existing.date !== d.date)) return formError('That date has passed. Choose today or a later date.', 'e-date');
+  let saved;
+  try { saved = await withBusy(form, () => api.saveEvent(d, existing ? { id: existing.id } : {})); } catch (e) { return formError(e.message); }
+  const e = upsertEvent(saved);
+  S.sel = e.date;
+  const dd = parse(e.date);
+  S.ym = { y: dd.getFullYear(), m: dd.getMonth() };
+  const asked = e.coverage && !(existing && existing.coverage);
+  toast(`${existing ? 'Event saved' : 'Event added'}${asked ? '. The media team will hear that it needs coverage.' : ''}`);
+  if (existing) { S.drawer = { type: 'event', data: e.id, snap: '' }; drawDrawer(true); render(); return; }
+  // A new event shows where it sits: leave Requests, Results, or the guide for the calendar.
+  if (S.view !== 'calendar' && S.view !== 'agenda') setView(narrow() ? 'agenda' : 'calendar'); else render();
+  closeDrawer();
+}
+
+async function deleteEvent(id) {
+  try { await api.deleteEvent(id); } catch (e) { toast(e.message); return; }
+  setEvents(S.events.filter((e) => e.id !== id));
+  setAssignments(S.assignments.filter((a) => a.eventId !== id));
+  toast('Event deleted');
+  render();
+  closeDrawer();
+}
+
+// Assign a post or an event to the person picked in its drawer.
+async function assignItem(kind, id, button) {
+  const pick = $('#gc-assign-who', el.drawer), noteBox = $('#gc-assign-note', el.drawer);
+  if (!isStaff() || !pick) return;
+  const [personKind, personId] = pick.value.split(':');
+  const person = (S.team || []).find((x) => x.kind === personKind && x.id === personId);
+  if (!person) { toast('Choose someone to assign.'); pick.focus(); return; }
+  const note = noteBox ? noteBox.value.trim() : '';
+  if (note.length > 300) { toast('Keep the note under 300 characters.'); noteBox.focus(); return; }
+  if (button) button.disabled = true;
+  let res;
+  try { res = await api.assign({ kind, id, personKind, personId, note }); } catch (e) { toast(e.message); if (button) button.disabled = false; return; }
+  setAssignments([...S.assignments.filter((a) => a.id !== res.assignment.id), res.assignment]);
+  const own = isMyAssignment(normAssign(res.assignment));
+  toast(own ? 'Assigned to you.' : res.emailed ? `Assigned to ${person.name}. He gets an email.`
+    : person.hasEmail ? `Assigned to ${person.name}. No email went out, so let him know.` : `Assigned to ${person.name}. No email on file, so let him know.`);
+  afterAssignChange();
+}
+
+async function unassignItem(assignmentId) {
+  const a = S.assignments.find((x) => x.id === assignmentId);
+  if (!isStaff() || !a) return;
+  try { await api.unassign(assignmentId); } catch (e) { toast(e.message); return; }
+  setAssignments(S.assignments.filter((x) => x.id !== assignmentId));
+  toast(`${a.name} no longer has this one.`);
+  afterAssignChange();
+}
+
+// Redraw the open drawer and the page behind it, and put focus back in the Assigned to block.
+function afterAssignChange() {
+  if (S.drawer && (S.drawer.type === 'post' || S.drawer.type === 'event')) {
+    drawDrawer(false);
+    const next = $('#gc-assign-who', el.drawer) || $('#gc-assigned [data-act="unassign"]', el.drawer) || $('#gc-drawer-title', el.drawer);
+    if (next) next.focus();
+  }
   render();
 }
 
@@ -1561,10 +1979,11 @@ async function setPostStatus(id, status) {
 async function deletePost(id) {
   try { await api.deletePost(id); } catch (e) { toast(e.message); return; }
   setPosts(S.posts.filter((p) => p.id !== id));
+  setAssignments(S.assignments.filter((a) => a.postId !== id));
   setRequests(S.requests.map((r) => (r.postId === id ? { ...r, postId: '' } : r)));
   toast('Post deleted');
-  closeDrawer();
   render();
+  closeDrawer();
 }
 
 async function reviewRequest(id, status) {
@@ -1666,12 +2085,23 @@ async function signOut() {
 
 // ---------------------------------------------------------------- export
 function csvCell(v) { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
-function exportList() { const t = todayISO(); return visiblePosts().filter((p) => S.f.past || p.date >= t); }
+// The exports hold what the agenda shows, posts and events alike.
+const exportList = agendaList;
+const assignedNames = (kind, id) => assignedTo(kind, id).map((a) => a.name).join(', ');
+const coverageText = (e) => (e.coverage ? `${kindsText(e.coverageKinds) || 'Coverage'}${e.coverageNote ? `: ${e.coverageNote}` : ''}` : '');
 
+// One row per post or event. The post columns come first, as they always have; an event has "Event"
+// for its category and fills the last four columns, which were added for events and assignments.
 function toCSV(list) {
-  const rows = [['Date', 'Title', 'Category', 'National program', 'Format', 'Platforms', 'Status', 'Committee', 'Event date', 'Post idea', 'Post link', 'Caption', 'Creative', 'Notes', 'Source']];
-  for (const p of list) {
-    rows.push([p.date, p.title, CAT[p.category].label, p.program ? PROG[p.program].label : '', FMT[p.format].label, platList(p.platforms), STAT[p.status].label, p.committee, p.eventDate, p.concept, p.link, p.caption, p.assetLink, p.notes, p.source]);
+  const rows = [['Date', 'Title', 'Category', 'National program', 'Format', 'Platforms', 'Status', 'Committee', 'Event date', 'Post idea', 'Post link', 'Caption', 'Creative', 'Notes', 'Source', 'Time', 'Place', 'Coverage', 'Assigned to']];
+  for (const it of list) {
+    if (it.kind === 'event') {
+      const e = it.x;
+      rows.push([e.date, e.title, 'Event', '', '', '', '', e.committee, e.date, '', e.link, '', '', e.details, '', timeRange(e), e.location, coverageText(e), assignedNames('event', e.id)]);
+      continue;
+    }
+    const p = it.x;
+    rows.push([p.date, p.title, CAT[p.category].label, p.program ? PROG[p.program].label : '', FMT[p.format].label, platList(p.platforms), STAT[p.status].label, p.committee, p.eventDate, p.concept, p.link, p.caption, p.assetLink, p.notes, p.source, '', '', '', assignedNames('post', p.id)]);
   }
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
@@ -1693,12 +2123,32 @@ function icsFold(line) {
 function toICS(list) {
   const stampNow = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Gamma Iota Lambda Chapter//Content Calendar//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:GIL content calendar'];
-  for (const p of list) {
-    const day = p.date.replace(/-/g, ''), next = iso(addDays(parse(p.date), 1)).replace(/-/g, '');
+  for (const it of list) {
+    const day = it.date.replace(/-/g, ''), next = iso(addDays(parse(it.date), 1)).replace(/-/g, '');
+    if (it.kind === 'event') {
+      // An event with a start time is written in local time with no zone, so it reads 7:00 PM on
+      // every device. One with no time takes the whole day, as a post does.
+      const e = it.x, clock = (t) => `${t.replace(':', '')}00`;
+      const who = assignedNames('event', e.id);
+      const desc = [`Event${e.committee ? ' · ' + e.committee : ''}`, e.details, e.coverage ? `Coverage: ${coverageText(e)}` : '', who ? `Assigned to: ${who}` : ''].filter(Boolean).join('\n');
+      lines.push('BEGIN:VEVENT', `UID:event-${e.id}@gil1906.org`, `DTSTAMP:${stampNow}`);
+      if (e.startTime) {
+        lines.push(`DTSTART:${day}T${clock(e.startTime)}`);
+        // An end at or before the start is past midnight, so it lands on the next day.
+        if (e.endTime) lines.push(`DTEND:${e.endTime > e.startTime ? day : next}T${clock(e.endTime)}`);
+      } else lines.push(`DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${next}`);
+      lines.push(`SUMMARY:${icsEsc(e.title)}`, `DESCRIPTION:${icsEsc(desc)}`, 'CATEGORIES:Event');
+      if (e.location) lines.push(`LOCATION:${icsEsc(e.location)}`);
+      if (safeUrl(e.link)) lines.push(`URL:${safeUrl(e.link)}`);
+      lines.push('END:VEVENT');
+      continue;
+    }
+    const p = it.x, has = assignedNames('post', p.id);
     const desc = [
       `${CAT[p.category].label}${p.program ? ' · ' + PROG[p.program].short : ''} · ${FMT[p.format].label}`,
       p.platforms.length ? 'Platforms: ' + platList(p.platforms) : '',
       `Status: ${STAT[p.status].label}`,
+      has ? `Assigned to: ${has}` : '',
       p.concept
     ].filter(Boolean).join('\n');
     lines.push('BEGIN:VEVENT', `UID:${p.id}@gil1906.org`, `DTSTAMP:${stampNow}`, `DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${next}`,
@@ -1722,13 +2172,13 @@ function download(filename, text, type) {
 }
 function exportFile(kind) {
   const list = exportList();
-  if (!list.length) { toast('No posts to export with these filters.'); return; }
+  if (!list.length) { toast('Nothing to export with these filters.'); return; }
   if (kind === 'ics') {
     download('gil-content-calendar.ics', toICS(list), 'text/calendar;charset=utf-8');
-    toast(`Calendar file with ${plural(list.length, 'post')} downloaded`);
+    toast(`Calendar file with ${countItems(list)} downloaded`);
   } else {
     download('gil-content-calendar.csv', '\ufeff' + toCSV(list), 'text/csv;charset=utf-8');
-    toast(`Spreadsheet with ${plural(list.length, 'post')} downloaded`);
+    toast(`Spreadsheet with ${countItems(list)} downloaded`);
   }
 }
 
@@ -1795,16 +2245,33 @@ document.addEventListener('click', (e) => {
     case 'next': shiftMonth(1); break;
     case 'today': { const n = new Date(); S.ym = { y: n.getFullYear(), m: n.getMonth() }; S.sel = todayISO(); renderMain(); renderRail(); break; }
     case 'cat': {
+      // Events is one more toggle in the row. With everything off, everything comes back on.
       const k = t.dataset.cat;
-      if (S.f.cats.has(k)) S.f.cats.delete(k); else S.f.cats.add(k);
-      if (!S.f.cats.size) CATS.forEach((c) => S.f.cats.add(c.key));
+      if (k === 'event') S.f.events = !S.f.events;
+      else if (S.f.cats.has(k)) S.f.cats.delete(k); else S.f.cats.add(k);
+      if (!S.f.cats.size && !(eventsOn() && S.f.events)) { CATS.forEach((c) => S.f.cats.add(c.key)); S.f.events = true; }
       store.set('cats', [...S.f.cats]);
+      store.set('events', S.f.events);
       render();
+      { const again = el.cats.querySelector(`[data-cat="${CSS.escape(k)}"]`); if (again) again.focus(); }
+      break;
+    }
+    case 'work': {
+      // Needs coverage and Assigned to me: one at a time. The rail's links turn a list on and show
+      // it in the agenda, where it reads as a list.
+      const k = t.dataset.work === 'cover' ? 'cover' : 'mine';
+      const on = t.dataset.on ? true : !S.f[k];
+      S.f.cover = false; S.f.mine = false;
+      S.f[k] = on;
+      if (t.dataset.on && S.view !== 'agenda') setView('agenda'); else render();
+      { const again = el.work.querySelector(`[data-work="${k}"]`); if (again) again.focus(); }
       break;
     }
     case 'clear-filters':
-      S.f.cats = new Set(CATS.map((c) => c.key)); S.f.program = ''; S.f.status = ''; S.f.q = ''; el.q.value = '';
+      S.f.cats = new Set(CATS.map((c) => c.key)); S.f.events = true; S.f.cover = false; S.f.mine = false;
+      S.f.program = ''; S.f.status = ''; S.f.q = ''; el.q.value = '';
       store.set('cats', [...S.f.cats]);
+      store.set('events', true);
       render();
       break;
     case 'past': S.f.past = t.checked; renderMain(); break;
@@ -1812,6 +2279,31 @@ document.addEventListener('click', (e) => {
     case 'req-tab': S.reqTab = t.dataset.tab; renderMain(); break;
     case 'post': openDrawer('post', id, S.drawer ? S.lastTrigger : t); break;
     case 'req': openDrawer('request', id, S.drawer ? S.lastTrigger : t); break;
+    case 'event': openDrawer('event', id, S.drawer ? S.lastTrigger : t); break;
+    case 'add-event': if (canAddEvent()) openDrawer('event-edit', { date: t.dataset.date || S.sel || todayISO() }, t); break;
+    case 'edit-event': { const ev = S.eventsById.get(id); if (ev && canEditEvent(ev)) openDrawer('event-edit', { id }, S.lastTrigger); break; }
+    case 'delete-event': {
+      // The same inline question the post editor asks. Keep it puts the buttons back as they were,
+      // without touching what has been typed.
+      const foot = $('#gc-dfoot', el.drawer);
+      if (!foot) break;
+      S.drawer.foot = foot.innerHTML;
+      foot.innerHTML = `<div class="confirm"><span>Delete this event for everyone?</span><button type="button" class="btn quiet" data-act="keep-event">Keep it</button><button type="button" class="btn danger" data-act="confirm-delete-event" data-id="${esc(id)}">Delete event</button></div>`;
+      const k = foot.querySelector('[data-act="keep-event"]');
+      if (k) k.focus();
+      break;
+    }
+    case 'keep-event': {
+      const foot = $('#gc-dfoot', el.drawer);
+      if (!foot || !S.drawer || !S.drawer.foot) { drawDrawer(false); break; }
+      foot.innerHTML = S.drawer.foot;
+      const d = foot.querySelector('[data-act="delete-event"]');
+      if (d) d.focus();
+      break;
+    }
+    case 'confirm-delete-event': deleteEvent(id); break;
+    case 'assign': assignItem(t.dataset.kind, id, t); break;
+    case 'unassign': unassignItem(id); break;
     case 'add-post': if (isStaff()) openDrawer('post-edit', { date: t.dataset.date || S.sel || todayISO() }, t); break;
     case 'edit-post': if (isStaff()) openDrawer('post-edit', { id }, S.lastTrigger); break;
     case 'request-new': if (canRequest()) openDrawer('request-new', null, t); else if (!signedIn()) openDrawer('signin', null, t); break;
@@ -1862,6 +2354,8 @@ document.addEventListener('click', (e) => {
     case 'm-chair': S.access.pending = { id, kind: 'chair' }; drawDrawer(false); { const f = document.getElementById('gc-chair-' + id); if (f) f.focus(); } break;
     case 'm-chair-save': setChair(id, true); break;
     case 'm-viewer': setChair(id, false); break;
+    case 'm-media': setMedia(id, true); break;
+    case 'm-media-off': setMedia(id, false); break;
     case 'file-remove': {
       const fs = S.drawer && S.drawer.files;
       if (!fs) break;
@@ -1915,6 +2409,7 @@ async function resetPin(id) {
 async function removeMember(id) {
   try { await api.removeMember(id); } catch (e) { toast(e.message); return; }
   S.access.pending = null;
+  S.team = null; // he may have been on the media committee
   toast('Brother removed');
   await loadAccess();
   await loadData();
@@ -1933,6 +2428,18 @@ async function setChair(id, chair) {
   toast(chair ? `${name} can now send requests for ${committee}.` : `${name} can view the calendar. He no longer sends requests.`);
   await loadAccess();
 }
+// On the media committee a Brother can be assigned posts and coverage. Taking him off leaves what he
+// already has and stops new assignments.
+async function setMedia(id, on) {
+  const m = (S.access.members || []).find((x) => x.id === id);
+  try { await api.setMedia(id, on); } catch (e) { toast(e.message); return; }
+  S.access.pending = null;
+  const name = m ? m.name : 'He';
+  toast(on ? `${name} can now be assigned posts and coverage.` : `${name} is off the media committee.`);
+  await Promise.all([loadAccess(), loadTeam()]);
+  const again = el.drawer.querySelector(`[data-act="${on ? 'm-media-off' : 'm-media'}"][data-id="${CSS.escape(id)}"]`);
+  if (again) again.focus();
+}
 async function setChapterCode(form) {
   const input = $('#gc-new-code', form);
   const code = input ? input.value.trim() : '';
@@ -1948,7 +2455,7 @@ async function demoRole(role) {
   if (S.drawer) closeDrawer();
   await refreshIdentity();
   await loadData();
-  toast({ staff: 'Viewing as the media team', chair: 'Viewing as a committee chair', member: 'Viewing as a brother' }[role] || 'Viewing as a visitor');
+  toast({ staff: 'Viewing as the media team', chair: 'Viewing as a committee chair', media: 'Viewing as a Brother on the media committee', member: 'Viewing as a brother' }[role] || 'Viewing as a visitor');
 }
 
 document.addEventListener('submit', (e) => {
@@ -1957,6 +2464,7 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const kind = form.dataset.kind;
   if (kind === 'post') submitPost(form);
+  else if (kind === 'event') submitEvent(form);
   else if (kind === 'request') submitRequest(form);
   else if (kind === 'code') setChapterCode(form);
   else if (['join', 'rejoin', 'staff', 'claim'].includes(kind)) submitSignin(form);
@@ -1967,10 +2475,26 @@ document.addEventListener('change', (e) => {
   else if (t.id === 'gc-f-program') { S.f.program = t.value; renderMain(); renderRail(); }
   else if (t.id === 'gc-f-status') { S.f.status = t.value; renderMain(); renderRail(); }
   else if (t.id === 'r-youth') { const row = $('#gc-releases-row', el.drawer); if (row) row.hidden = !t.checked; }
+  else if (t.id === 'e-coverage') { const box = $('#gc-coverage-box', el.drawer); if (box) box.hidden = !t.checked; }
+  else if (t.id === 'gc-assign-who') holdAssign();
   else if (t.id === 'r-files') { addFiles([...t.files]); t.value = ''; }
 });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'r-date') updateLeadHint();
+  else if (e.target.id === 'gc-assign-note') holdAssign();
+});
+// While someone is picked or a note is typed in an Assigned to block, a background refresh leaves the
+// drawer alone.
+function holdAssign() {
+  const box = $('#gc-assign', el.drawer), pick = $('#gc-assign-who', el.drawer), note = $('#gc-assign-note', el.drawer);
+  if (box) box.toggleAttribute('data-pending', !!((pick && pick.value) || (note && note.value)));
+}
+// Enter in the note assigns, the way Enter in a form saves it.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.target.id !== 'gc-assign-note') return;
+  e.preventDefault();
+  const b = $('#gc-assign [data-act="assign"]', el.drawer);
+  if (b) b.click();
 });
 // Drag files onto the request form's upload area.
 const dropZone = (e) => (e.target && e.target.closest ? e.target.closest('#gc-drop') : null);
@@ -2029,10 +2553,42 @@ async function refreshIdentity() {
   if (S.role === 'staff') store.del('was-member');
 }
 
+// Everyone the media team can assign to. It loads once, and again after Manage access changes who
+// is on the media committee.
+async function loadTeam() {
+  if (!isStaff() || !eventsOn()) { S.team = null; return; }
+  try { S.team = (await api.assignable()).filter((x) => x && x.id && (x.kind === 'staff' || x.kind === 'member')); } catch (e) {
+    console.warn('The list of people to assign could not load', e);
+  }
+}
+
+// Events and assignments load on their own: if they can't, the posts still show. A database that
+// has no events tables yet (the page can go out before its migration runs) turns the events side of
+// the page off until they are there.
+const NOT_SET_UP = /could not find the (table|function)|does not exist|schema cache/i;
+let eventsWarned = false;
+async function loadEvents() {
+  try {
+    const [events, assignments] = await Promise.all([api.events(), api.assignments()]);
+    S.eventsOff = false;
+    setEvents(events);
+    setAssignments(assignments);
+  } catch (e) {
+    if (NOT_SET_UP.test(e.message || '')) { S.eventsOff = true; setEvents([], false); setAssignments([]); S.team = null; return; }
+    console.warn('Events could not load', e);
+    if (!S.loaded.events && !eventsWarned) { eventsWarned = true; toast('Events could not load. Reload the page to try again.'); }
+    return;
+  }
+  if (isStaff() && !S.team) await loadTeam();
+}
+
 async function loadData() {
   const jobs = [];
   if (signedIn()) jobs.push(api.posts().then((rows) => setPosts(rows)));
   else setPosts([], false);
+  if (signedIn()) jobs.push(loadEvents());
+  else { setEvents([], false); setAssignments([]); }
+  if (!isStaff()) S.team = null;
   if (canRequest()) jobs.push(api.requests().then((rows) => setRequests(rows)));
   else setRequests([], false);
   if (isStaff()) jobs.push(loadResults());
@@ -2057,20 +2613,32 @@ let lastRefresh = 0;
 async function quietRefresh(force) {
   if (S.role === 'loading' || S.bootError || S.refreshing) return;
   if (!force && Date.now() - lastRefresh < 30000) return;
-  if (S.drawer && (S.drawer.type === 'signin' || S.drawer.type === 'post-edit' || S.drawer.type.startsWith('request-'))) return;
+  if (S.drawer && (S.drawer.type === 'signin' || S.drawer.type === 'post-edit' || S.drawer.type === 'event-edit' || S.drawer.type.startsWith('request-'))) return;
   S.refreshing = true;
   lastRefresh = Date.now();
   try {
-    const before = S.role;
+    const before = S.role, wasMedia = onMediaCommittee(), had = new Set(myAssignments().map((a) => a.id));
     await refreshIdentity();
+    let said = false;
     if ((before === 'member' || before === 'chair') && S.role === 'visitor') {
       noticeSignedOut();
       if (S.drawer) closeDrawer();
       toast('You were signed out on this device.');
+      said = true;
     } else if (before === 'member' && S.role === 'chair') {
-      toast('You can now send post requests.');
+      toast(eventsOn() ? 'You can now send post requests and add events.' : 'You can now send post requests.');
+      said = true;
+    } else if (before === S.role && !wasMedia && onMediaCommittee()) {
+      toast('You are on the media committee now. Posts and coverage can be assigned to you.');
+      said = true;
     }
     await loadData();
+    // Something newly assigned to the person looking at the page: say so once.
+    const fresh = signedIn() && S.role === before ? myAssignments().filter((a) => !had.has(a.id)) : [];
+    if (fresh.length && !said) {
+      const a = fresh[0], item = a.postId ? S.postsById.get(a.postId) : S.eventsById.get(a.eventId);
+      toast(fresh.length === 1 && item ? `Assigned to you: ${item.title}` : `${fresh.length} new assignments for you. See Assigned to me.`);
+    }
   } catch (e) {
     console.warn('Calendar refresh failed', e);
   } finally {

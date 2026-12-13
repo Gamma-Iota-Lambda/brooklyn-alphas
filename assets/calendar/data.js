@@ -60,6 +60,13 @@ export const REQ_STATUS = {
   declined: { label: 'Declined', desc: 'Not running. The note explains why.' }
 };
 
+// What a committee can ask the media committee to shoot at an event. The database checks the same keys
+// (cal_events.coverage_kinds).
+export const COVERAGE = [
+  { key: 'photo', label: 'Photos' },
+  { key: 'video', label: 'Video' }
+];
+
 export const COMMITTEES = [
   'Community Service', 'DX Alumni', 'Education', 'Finance', 'Historian', 'Membership',
   'Social & Fundraising', 'E-Board', 'Media', 'Other'
@@ -85,4 +92,5 @@ export const PROG = byKey(PROGRAMS);
 export const FMT = byKey(FORMATS);
 export const PLAT = byKey(PLATFORMS);
 export const STAT = byKey(STATUSES);
+export const COV = byKey(COVERAGE);
 export const CAT_ORDER = Object.fromEntries(CATS.map((c, i) => [c.key, i]));
