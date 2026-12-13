@@ -94,3 +94,15 @@ test('the menus do not link to the band, and its styles are in style.css', () =>
   for (const f of families) assert.match(f, /^'Barlow Condensed', 'Barlow Condensed Fallback', sans-serif$/);
   assert.match(block, /\.brothers-btn:focus-visible, \.brothers-more:focus-visible \{ outline: 3px solid var\(--white\); outline-offset: 3px; \}/, 'a ring for the keyboard');
 });
+
+test('with scripts off the two cards still show', () => {
+  // Each card is a .reveal block: invisible until a script sees it come on screen.
+  assert.equal(cards.length, 2);
+  assert.match(css, /\.reveal \{[^}]*opacity: 0;/, 'a .reveal block starts invisible');
+  assert.match(html.split('</head>')[0], /<noscript><style>\.reveal \{ opacity:1; transform:none; \}<\/style><\/noscript>/, 'the rule in the head for readers with scripts off');
+});
+
+test('a card title that needs two lines breaks into even ones', () => {
+  // On the narrowest phones "Add Your Information" cannot fit on one line.
+  assert.match(css, /\.brothers-card-title \{[^}]*text-wrap: balance;/);
+});
