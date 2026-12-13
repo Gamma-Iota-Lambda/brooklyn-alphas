@@ -14,7 +14,7 @@ This is the official website for Gamma Iota Lambda Chapter of Alpha Phi Alpha Fr
 
 ```
 /
-├── index.html                  # Homepage (hero, about, programs, history, meetings, contact)
+├── index.html                  # Homepage (hero, about, programs, meetings, the For Brothers block, history, scholarship, contact)
 ├── alpha-academy.html          # Alpha Academy program page
 ├── chapter-history.html        # Full chapter history
 ├── executive-board.html        # 2026–2027 Executive Board, with bios
@@ -23,6 +23,8 @@ This is the official website for Gamma Iota Lambda Chapter of Alpha Phi Alpha Fr
 ├── recommended-readings.html   # Curated reading list
 ├── scholarship.html            # Judge Myles A. Paige Scholarship
 ├── press.html                  # Press kit for journalists: facts, media contact, and downloads
+├── events.html                 # Chapter events, with photo carousels
+├── directory.html              # Brother Directory, and the visiting Brothers form (under Chapter and under Sign in in every page's menu bar)
 ├── calendar.html               # Content calendar for the media team and brothers: posts, events, and who has each (under Sign in in every page's menu bar)
 ├── 404.html                    # Custom not-found page
 ├── style.css                   # All shared styles (single stylesheet)
@@ -79,8 +81,11 @@ Every page has a **Sign in** button in the bar at the top, between the social ic
 
 - **On phones and tablets:** the bar keeps Sign in down to 901 pixels wide. The phone menu, which takes over from the links at 1100 pixels and under, has it at its foot: a Sign in button beside RSVP Meeting, with two smaller links under them, "Visiting Brother? Add your info" and "Content calendar". The Chapter menu also lists Visiting Brothers, in the bar and in the phone menu.
 - **A link to the page it is on:** on `directory.html` and `calendar.html`, a link back to the same page is written as the `#...` part alone (`#signin`, `#guest`). Every page fades out before following a link, and a link to the same page with only a new `#...` never loads again, so the page would stay blank.
+- **Touch screens and the keyboard:** a touch screen has no hover, so there the first tap on a menu label in the bar (History, Chapter, Programs, Scholarship, Sign in) opens its menu and the second tap follows the link. A tap anywhere else closes it. Escape closes an open menu. In the phone menu, Escape closes it and puts focus back on the menu button, and Tab goes round inside the menu.
+- **Back:** every page fades out before following a link. Browsers keep the page as it was left, so each page that fades also shows itself again on `pageshow`. Without that line, Back lands on a black page.
+- **Larger browser text:** the widths at which the bar gives parts up are written in em (the width in px divided by 16), so a reader whose browser text is set larger gets each step sooner and the chapter name is not cut short.
 - **Where it is:** the `nav-account` block in each page's `main-nav`, and `mobile-menu-actions` and `mobile-menu-more` in each page's phone menu. Their look is in the `NAV`, `NAV DROPDOWN` and `MOBILE NAV` parts of `style.css`, and the widths at which the bar gives parts up are listed at the top of its `RESPONSIVE` part.
-- **Test:** `tests/calendar/site-nav.test.mjs` checks the button, its three links and the phone menu's links on every page.
+- **Test:** `tests/calendar/site-nav.test.mjs` checks the button, its three links and the phone menu's links on every page. It also checks that every page carries the same script lines for Escape, Tab and taps, the `pageshow` line, and the bar's steps in `style.css`. The menu and those lines are copied by hand into every page, so change them on all pages at once.
 
 ### The Founders' Day banner
 
@@ -287,7 +292,7 @@ Each year, update `scholarship.html`:
 - `assets/calendar/data.js` lists the categories, programs, formats, platforms, statuses, committees, upload limits, and what an event can ask the media committee for. The database checks the same keys, so change both together. A comment above the platforms says how to bring Facebook back.
 - `assets/calendar/calendar.css` gives the calendar the look of the original version the media team approved: a light palette with old gold, Cormorant Garamond for headings, and Outfit for everything else. The site's nav and footer keep their own look. It loads after `style.css`, styles only elements inside `.gc`, and turns off the site's page-in animation on this page so the side panel stays fixed to the screen.
 - `assets/calendar/vendor/supabase.js` is the Supabase client (supabase-js 2.117.2), kept in the repository so the page needs no build step.
-- Every page carries the Sign in button: `nav-signin` in the top menu and `mobile-signin` in the phone menu, both linking to `directory.html#signin`. The calendar is the Content Calendar item in the menu under the button and the Content calendar link at the foot of the phone menu, both linking to `calendar.html#signin` (on `calendar.html` itself they are written `#signin`). See Sign in, in the menu bar, under Making Updates. The social icons leave the top menu below 1340px wide on every page and stay in the phone menu.
+- Every page carries the Sign in button: `nav-signin` in the top menu and `mobile-signin` in the phone menu, both linking to `directory.html#signin`. The calendar is the Content Calendar item in the menu under the button and the Content calendar link at the foot of the phone menu, both linking to `calendar.html#signin` (on `calendar.html` itself they are written `#signin`). See Sign in, in the menu bar, under Making Updates. The social icons leave the top menu below 1280px wide on every page. The phone menu has them, from 1100px down.
 
 **Tests:** see the Tests section of [`supabase/README.md`](supabase/README.md). Run them after any change to the calendar. `tests/calendar/events.test.mjs` covers the database side of events, coverage, and assignments, `events-page.test.mjs` holds the page to it, and both browser tests walk through adding an event, asking for coverage, and assigning it.
 

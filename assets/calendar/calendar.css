@@ -42,7 +42,7 @@
 .gc .autow { width: auto; }
 
 /* page frame: the site's nav is fixed, so the page starts below it */
-.gc-main { display: block; min-height: 70vh; padding-top: var(--nav-h, 88px); background: var(--ground); }
+.gc-main { display: block; min-height: 70vh; padding-top: var(--nav-top, var(--nav-h, 88px)); background: var(--ground); }
 .gc .wrap { max-width: 1240px; margin-inline: auto; padding-inline: clamp(16px, 3vw, 32px); }
 
 /* demo bar */

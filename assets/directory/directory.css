@@ -85,12 +85,17 @@
 /* the visiting-brother form */
 .gc .hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .gc .thanks { max-width: 640px; }
+.gc .thanks h2:focus { outline: none; }
+/* The site's back-to-top button floats over the bottom right corner of the screen. On a phone a
+   form's fields reach that corner, and a tap meant for the end of a field would send the page to
+   its top. So the button stays away while the view is a form. */
+@media (max-width: 900px) { body:has(#gc-view #gc-form) .back-to-top { display: none; } }
 
 /* signed out: the two ways in, side by side, one above the other on phones */
 .gc .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .gc .way { gap: 12px; max-width: none; }
 .gc .way h2 { margin-top: 4px; text-wrap: balance; }
-.gc .way p { max-width: 56ch; margin: 0; }
+.gc .way p { max-width: 56ch; margin: 0; text-wrap: pretty; }
 .gc .way .way-do { font-size: 16.5px; line-height: 1.45; }
 .gc .way .btnrow { margin-top: auto; padding-top: 8px; }
 @media (max-width: 760px) { .gc .ways { grid-template-columns: minmax(0, 1fr); } }
@@ -100,7 +105,7 @@
    on wide screens, a row under it on narrow ones. */
 .gc .way-qr { display: flex; align-items: center; gap: 14px; margin: 0; }
 .gc .way-qr img { flex: none; width: 104px; height: 104px; border: 1px solid var(--line); border-radius: var(--r-sm); background: #fff; }
-.gc .way-qr figcaption { max-width: 24ch; font-size: 13.5px; line-height: 1.4; color: var(--muted); }
+.gc .way-qr figcaption { max-width: 24ch; font-size: 13.5px; line-height: 1.4; color: var(--muted); text-wrap: pretty; }
 @media (min-width: 1100px) {
   .gc .way[aria-labelledby="gc-way-guest"] { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto 1fr; column-gap: 24px; }
   .gc .way[aria-labelledby="gc-way-guest"] > * { grid-column: 1; }

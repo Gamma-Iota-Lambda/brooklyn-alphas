@@ -414,7 +414,7 @@ function renderGuest() {
   const G = S.guest;
   if (G.done) {
     el.view.innerHTML = `<div class="mycard thanks">
-      <div><p class="eyebrow">Welcome, Brother</p><h2>Thank you, ${esc(G.done.name || 'Brother')}</h2>
+      <div><p class="eyebrow">Welcome, Brother</p><h2 tabindex="-1">Thank you, ${esc(G.done.name || 'Brother')}</h2>
       <p class="muted m0 mt8">${G.done.updated ? 'Your details are updated.' : 'You are on the chapter\'s list.'} The membership and media teams see it right away, and a brother will be in touch. Meeting dates and programs are at gil1906.org.</p></div>
       <div class="btnrow"><a class="btn" href="https://www.gil1906.org/">The chapter site</a><button type="button" class="btn quiet" data-act="guest-again">Add another brother</button></div>
     </div>`;
@@ -793,7 +793,14 @@ async function submitForm(form) {
       const res = await withBusy(form, () => api.guestSubmit(fields, ($('#f-website', form) || {}).value || ''));
       S.guest.done = res;
       renderGuest();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      // The thank-you has taken the form's place. Focus goes to its heading, so a screen reader
+      // reads it out, and the page comes up far enough to show it.
+      viewToTop();
+      const thanks = $('.thanks h2', el.view);
+      if (thanks) {
+        thanks.focus({ preventScroll: true });
+        if (thanks.getBoundingClientRect().bottom > window.innerHeight) thanks.scrollIntoView({ block: 'center' });
+      }
       return true;
     }
     if (kind === 'claim-record') {
@@ -929,6 +936,9 @@ async function reload() {
 document.addEventListener('click', async (e) => {
   const stop = e.target.closest('[data-stop]');
   if (stop) { e.stopPropagation(); return; }
+  // The site menu's Sign in links on this page. Acting on the click, with the address left
+  // alone, adds nothing to the browser's history, so Back still leaves the page in one press.
+  if (booted && e.target.closest('a[href="#signin"]')) { e.preventDefault(); signinFromHash(); return; }
   const t = e.target.closest('[data-act]');
   if (!t) return;
   const act = t.dataset.act;
@@ -1003,7 +1013,15 @@ el.scrim.addEventListener('click', closeDrawer);
 function watchNav() {
   const nav = document.getElementById('main-nav');
   if (!nav) return;
-  const set = () => document.documentElement.style.setProperty('--nav-h', `${Math.ceil(nav.getBoundingClientRect().height)}px`);
+  // --nav-h is the bar's height right now. --nav-top is its height at the top of the page, and
+  // the page's own top padding uses that one: on a phone the bar slims down once the page scrolls,
+  // and if the page got shorter with it, a page only just taller than the screen would scroll
+  // back, the bar would grow again, and the two would chase each other.
+  const set = () => {
+    const h = `${Math.ceil(nav.getBoundingClientRect().height)}px`;
+    document.documentElement.style.setProperty('--nav-h', h);
+    if (!nav.classList.contains('scrolled')) document.documentElement.style.setProperty('--nav-top', h);
+  };
   set();
   if ('ResizeObserver' in window) new ResizeObserver(set).observe(nav, { box: 'border-box' });
   else window.addEventListener('resize', set);
@@ -1025,7 +1043,10 @@ function viewToTop() {
 function formIntoView(smooth) {
   const first = S.view === 'guest' && $('#f-first_name', el.view);
   if (!first || first.getBoundingClientRect().bottom <= window.innerHeight) return;
-  const target = tabBar().getBoundingClientRect().top + window.scrollY - navHeight();
+  // On a phone the bar slims down once the page has scrolled, so its height now is not the room
+  // it will take then. style.css says how much to leave for the slim bar (scroll-padding-top).
+  const room = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || navHeight();
+  const target = tabBar().getBoundingClientRect().top + window.scrollY - room;
   window.scrollTo({ top: Math.max(0, target), behavior: smooth && !reduceMotion() ? 'smooth' : 'auto' });
 }
 
@@ -1045,32 +1066,33 @@ function showView(v) {
 }
 
 // "#signin" on the address asks for the sign-in drawer. The site's menu links to it from every
-// page; on this page the link is "#signin" alone, so it arrives as a change of hash. It is a
-// request and not a view, so it comes off the address once handled. A link to the hash the
-// address already has does nothing, and this way the same link works a second time.
+// page. It is a request and not a view, so it comes off the address once handled. On this page
+// the menu's link is "#signin" alone, and a click on it is acted on directly (see the click
+// handler), so it never reaches the address. Someone who is signed in is told so and stays where
+// he is: the view and anything he has typed are left alone.
 function signinFromHash() {
   const open = S.drawer && S.drawer.type === 'signin';
-  if (signedIn()) {
-    closeDrawer();
-    if (S.view !== 'directory') { S.view = 'directory'; render(); }
-  }
   try { history.replaceState(null, '', location.pathname + location.search + (S.view === 'directory' ? '' : '#' + S.view)); } catch { /* file:// previews */ }
-  if (signedIn()) { viewToTop(); toast('You are already signed in.'); return; }
+  if (signedIn()) { toast('You are already signed in.'); return; }
   if (open) return;
   S.signin.done = '';
   if (S.account && !S.account.anonymous) S.signin.mode = 'staff';
   openDrawer('signin', null, null);
 }
 
-// "#guest" and the other views, from the site's menu, the back button, or a typed address.
+// "#guest" and the other views, from the site's menu, the back button, or a typed address. The
+// plain address, with no "#..." at all, is the directory. So when the address named the view on
+// screen and now names none (Back from the visiting Brothers form, say), the directory shows
+// again. "was" is the name the address carried before the change.
 let booted = false;
-function fromHash() {
-  const v = (location.hash || '').replace('#', '');
+function fromHash(was) {
+  let v = (location.hash || '').replace('#', '');
+  if (!v && was && was === S.view) v = 'directory';
   if (v === 'signin') { signinFromHash(); return; }
   if (VIEWS.includes(v) && v !== S.view) { S.view = v; closeDrawer(); render(); viewToTop(); formIntoView(true); }
 }
 // Until the page knows who is signed in, a request waits: the boot code reads the address at its end.
-window.addEventListener('hashchange', () => { if (booted) fromHash(); });
+window.addEventListener('hashchange', (e) => { if (booted) fromHash((new URL(e.oldURL).hash || '').replace('#', '')); });
 
 // ---------------------------------------------------------------- boot
 (async () => {

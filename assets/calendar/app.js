@@ -70,6 +70,8 @@ const store = {
 const now = new Date();
 const narrow = () => window.matchMedia('(max-width: 760px)').matches;
 const VIEWS = ['calendar', 'agenda', 'requests', 'results', 'guide'];
+// The address names the view, as in calendar.html#agenda. "#signin" is not a view: the site's
+// Sign in menu sends it from every page to ask for the sign-in drawer (see signinFromHash).
 const hashView = (location.hash || '').replace('#', '');
 // Connecting Instagram or Threads comes back as calendar.html?connected=instagram#results, or with
 // ?connect_error=... when it didn't work.
@@ -2538,7 +2540,13 @@ window.addEventListener('resize', () => { const n = narrow(); if (n !== lastNarr
 function watchNav() {
   const nav = document.getElementById('main-nav');
   if (!nav) return;
-  const set = () => document.documentElement.style.setProperty('--nav-h', `${Math.ceil(nav.getBoundingClientRect().height)}px`);
+  // --nav-top is the bar's height at the top of the page. The page's top padding uses it, so the
+  // slimmer bar of a scrolled phone page cannot make the page shorter and set the two chasing.
+  const set = () => {
+    const h = `${Math.ceil(nav.getBoundingClientRect().height)}px`;
+    document.documentElement.style.setProperty('--nav-h', h);
+    if (!nav.classList.contains('scrolled')) document.documentElement.style.setProperty('--nav-top', h);
+  };
   set();
   if ('ResizeObserver' in window) new ResizeObserver(set).observe(nav, { box: 'border-box' });
   else window.addEventListener('resize', set);
@@ -2649,9 +2657,9 @@ async function quietRefresh(force) {
 }
 
 // "#signin" on the address asks for the sign-in drawer: the Sign in menu on every page links to
-// calendar.html#signin, and on this page the link is "#signin" alone, so it arrives as a change of
-// hash. It comes off the address once handled. A link to the hash the address already has does
-// nothing, and this way the same link works a second time.
+// calendar.html#signin. It comes off the address once handled. On this page the menu's link is
+// "#signin" alone, and a click on it is acted on directly (see boot), so it never reaches the
+// address and Back still leaves the page in one press.
 function signinFromHash() {
   try { history.replaceState(null, '', location.pathname + location.search); } catch { /* file:// previews */ }
   if (S.role !== 'visitor') toast('You are already signed in.');
@@ -2676,6 +2684,7 @@ async function boot() {
   render();
   if (location.hash === '#signin') signinFromHash();
   window.addEventListener('hashchange', () => { if (location.hash === '#signin') signinFromHash(); });
+  document.addEventListener('click', (e) => { if (e.target.closest('a[href="#signin"]')) { e.preventDefault(); signinFromHash(); } });
   if (backFromConnect) {
     try { history.replaceState(null, '', location.pathname + '#results'); } catch { /* file:// previews */ }
     if (isStaff()) {
