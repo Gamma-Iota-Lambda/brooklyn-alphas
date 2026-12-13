@@ -158,12 +158,28 @@ as $$
                             'media', m.media)
 $$;
 
+-- Free text as it is kept (an event's details, its coverage note, the note on an assignment):
+-- spaces and line breaks come off both ends, and text that was nothing else is null. What comes
+-- off is what JavaScript's trim() takes off, so the demo and the database keep the same text: the
+-- space, tab, line feed, vertical tab, form feed and carriage return, then the no-break space,
+-- U+1680, U+2000 to U+200A, the line and paragraph separators, U+202F, U+205F, U+3000 and the
+-- byte order mark. A zero-width space is not one of them and stays.
+create or replace function cal_private.trimmed(p text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select nullif(btrim(coalesce(p, ''),
+    E' \t\n\x0B\x0C\r\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF'), '')
+$$;
+
 -- Turns an event payload into checked fields, with messages written for the person filling in
 -- the form. When the event needs no coverage, what was asked for and the note are cleared.
 -- The one-line fields lose characters that take no room (a zero-width space, say) and a no-break
 -- space becomes a plain one, so a name cannot be blank and look filled in. Details and the note
--- lose spaces and line breaks at both ends. The date has to be one someone would mean: 2000 or
--- later, and no more than five years from today.
+-- lose spaces and line breaks at both ends (cal_private.trimmed). The date has to be one someone
+-- would mean: 2000 or later, and no more than five years from today.
 create or replace function cal_private.event_from_json(p jsonb)
 returns public.cal_events
 language plpgsql
@@ -176,8 +192,10 @@ declare
   v_start text;
   v_end text;
   -- No-break space and narrow no-break space, which become spaces, then the characters that are
-  -- dropped: zero-width space, non-joiner and joiner, word joiner, and the byte order mark.
-  v_odd constant text := chr(160) || chr(8239) || chr(8203) || chr(8204) || chr(8205) || chr(8288) || chr(65279);
+  -- dropped: zero-width space, word joiner, and the byte order mark. The zero-width joiner and
+  -- non-joiner stay: an emoji made of several parts (a graduate with a skin tone, a family, a
+  -- flag) is held together by one.
+  v_odd constant text := chr(160) || chr(8239) || chr(8203) || chr(8288) || chr(65279);
 begin
   if p is null or jsonb_typeof(p) <> 'object' then
     raise exception 'Fill in the event form.';
@@ -186,9 +204,9 @@ begin
   e.location := cal_private.clean(translate(p ->> 'location', v_odd, '  '));
   e.committee := cal_private.clean(translate(p ->> 'committee', v_odd, '  '));
   e.contact_name := cal_private.clean(translate(p ->> 'contact_name', v_odd, '  '));
-  e.details := nullif(btrim(coalesce(p ->> 'details', ''), E' \t\r\n'), '');
+  e.details := cal_private.trimmed(p ->> 'details');
   e.link := nullif(trim(coalesce(p ->> 'link', '')), '');
-  e.coverage_note := nullif(btrim(coalesce(p ->> 'coverage_note', ''), E' \t\r\n'), '');
+  e.coverage_note := cal_private.trimmed(p ->> 'coverage_note');
   begin
     e.coverage := coalesce((p ->> 'coverage')::boolean, false);
   exception when others then
@@ -303,14 +321,16 @@ $$;
 -- ---------------------------------------------------------------------------
 
 -- Free text on its way into an email: every line after the first starts with two spaces, so
--- nothing a person typed can pass for one of the email's own lines.
+-- nothing a person typed can pass for one of the email's own lines. A line ends at a carriage
+-- return or a line feed, and also at a vertical tab, a form feed, a next line (U+0085), or a line
+-- or paragraph separator (U+2028, U+2029), which some mail programs break on too.
 create or replace function cal_private.indented(p text)
 returns text
 language sql
 immutable
 set search_path = ''
 as $$
-  select regexp_replace(p, E'\r\n?|\n', E'\n  ', 'g')
+  select regexp_replace(p, E'\r\n?|[\n\x0B\x0C\u0085\u2028\u2029]', E'\n  ', 'g')
 $$;
 
 -- The address the calendar knows for someone on the media committee: his login's for a media team
@@ -533,7 +553,8 @@ begin
   else
     select * into p from public.cal_posts where id = a.post_id;
     -- The media team types a post's title straight into the table, so it is put on one line here.
-    v_title := coalesce(cal_private.clean(p.title), 'Untitled post');
+    -- A title that is blank once that is done (spaces, a tab, a line break) reads "Untitled post".
+    v_title := coalesce(nullif(btrim(cal_private.clean(p.title)), ''), 'Untitled post');
     v_lines := array[
       format('%s assigned you a post on the content calendar.', v_by),
       '',
@@ -571,10 +592,11 @@ $$;
 -- Adds an event (p_id null) or changes one. The media team adds and changes any event. A chair
 -- adds events and changes the ones he added. A new event that needs coverage, or a change that
 -- asks for it, emails the media team, and coverage_asked_at keeps when. An event whose date has
--- passed sends no such email. Nor does one that already sent it in the last 24 hours, so turning
--- coverage off and on again does not fill the media team's inboxes. A change of date, time, or
--- place emails whoever is assigned. A change that leaves the name blank keeps the name already on
--- the event.
+-- passed sends no such email: it asks when a later change moves it to a day still to come with
+-- coverage on, since it has never asked. Nor does one that already asked in the last 24 hours, so
+-- turning coverage off and on again does not fill the media team's inboxes. A change of date,
+-- time, or place emails whoever is assigned. A change that leaves the name blank keeps the name
+-- already on the event.
 create or replace function public.cal_save_event(p_id uuid, p_event jsonb)
 returns public.cal_events
 language plpgsql
@@ -623,10 +645,11 @@ begin
     raise exception 'You have 40 upcoming events on the calendar. Remove one, or ask the media team.';
   end if;
 
-  -- Whether the media team is emailed that it needs coverage: the event is new or the change
-  -- turns coverage on, its date has not passed, and it has not asked in the last 24 hours.
+  -- Whether the media team is emailed that it needs coverage: the event is new, or the change
+  -- turns coverage on, or the event has never asked (it was saved with coverage on a date that
+  -- had passed). Its date has not passed, and it has not asked in the last 24 hours.
   v_ask := e.coverage and e.date >= v_today
-    and (p_id is null or not cur.coverage)
+    and (p_id is null or not cur.coverage or cur.coverage_asked_at is null)
     and (p_id is null or cur.coverage_asked_at is null or cur.coverage_asked_at < v_now - interval '24 hours');
 
   if p_id is null then
@@ -801,7 +824,7 @@ set search_path = ''
 as $$
 declare
   v_uid uuid := (select auth.uid());
-  v_note text := nullif(btrim(coalesce(p_note, ''), E' \t\r\n'), '');
+  v_note text := cal_private.trimmed(p_note);
   v_post text;
   v_event uuid;
   v_member uuid;
@@ -906,7 +929,7 @@ grant all on public.cal_events, public.cal_assignments to service_role;
 
 -- Only the functions above run these.
 revoke execute on function
-  cal_private.touch_event(), cal_private.indented(text),
+  cal_private.touch_event(), cal_private.indented(text), cal_private.trimmed(text),
   cal_private.member_json(public.cal_members), cal_private.event_from_json(jsonb),
   cal_private.event_when(public.cal_events), cal_private.coverage_label(text[]),
   cal_private.person_email(uuid, uuid), cal_private.is_own_email(text),

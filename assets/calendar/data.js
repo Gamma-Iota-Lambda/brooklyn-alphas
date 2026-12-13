@@ -69,9 +69,11 @@ export const COVERAGE = [
 
 // Two rules for an event that the form, the demo, and the database (cal_private.event_from_json)
 // all apply, so each side refuses the same things in the same words.
-// A one-line field: characters that take no room are dropped (a zero-width space, say), a no-break
-// space becomes a plain one, and runs of spaces become one. A name cannot be blank and look filled in.
-export const oneLine = (v) => String(v ?? '').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/[\u00A0\u202F]/g, ' ').trim().replace(/\s+/g, ' ');
+// A one-line field: characters that take no room are dropped (a zero-width space, a word joiner, a
+// byte order mark), a no-break space becomes a plain one, and runs of spaces become one. A name
+// cannot be blank and look filled in. The zero-width joiner and non-joiner stay: an emoji made of
+// several parts (a graduate with a skin tone, a family, a flag) is held together by one.
+export const oneLine = (v) => String(v ?? '').replace(/[\u200B\u2060\uFEFF]/g, '').replace(/[\u00A0\u202F]/g, ' ').trim().replace(/\s+/g, ' ');
 // A date someone would mean: 2000 or later, and no more than five years after today. Both are
 // YYYY-MM-DD. Five years after February 29 is February 28, as the database counts it.
 export function eventDateOk(date, today) {
