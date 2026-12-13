@@ -2,10 +2,16 @@
 // (live-server.mjs) that runs the real migration, seed, row level security, and storage policies.
 //
 // A visitor sees only the sign-in prompt. The media team creates a login and claims it with the
-// media code. A brother joins on his phone and can only view. The media team makes him a committee
-// chair; he sends a request with a photo and a PDF attached, answers a question by swapping a file,
-// and sees it approved. The media team opens his files. He signs in on a laptop, which signs out
-// the phone. The media team resets his PIN, makes him a viewer again, and finally removes him.
+// media code. The story starts on a database that has not run the events migration yet, because
+// the page can go out a little before it: posts work and nothing about events shows. Then the
+// migration runs and the media team adds an event that needs coverage. A brother joins on his phone
+// and can only view: he sees the event, and the database refuses his writes. The media team makes
+// him a committee chair; he sends a request with a photo and a PDF attached, answers a question by
+// swapping a file, and sees it approved. The media team opens his files. He adds his committee's
+// event and asks for photos. The media team puts him on the media committee and assigns him an
+// event and a post, and he finds both under Assigned to me. He signs in on a laptop, which signs
+// out the phone. The media team resets his PIN, makes him a viewer again, and finally removes him:
+// his event stays and his assignments go.
 // The home page's Sign in menu opens the calendar's sign-in panel. Last, the media team connects Instagram
 // and Threads through the real Edge Function (with Meta simulated), matches a post by hand, refreshes,
 // and disconnects.
@@ -17,7 +23,7 @@
 // Optional: SCREENSHOTS=dir saves screenshots along the way.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startLiveServer } from './live-server.mjs';
@@ -31,6 +37,10 @@ const PHONE = { width: 390, height: 844 };
 const PHOTO = { name: 'chapter-flyer.png', mimeType: 'image/png', buffer: readFileSync(join(root, 'gil-crest.png')) };
 const PDF = { name: 'run of show.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n') };
 const NOTE = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a photo') };
+// The events migration, and every migration before it.
+const EVENTS = '20261213000100_calendar_events.sql';
+const BEFORE_EVENTS = readdirSync(join(root, 'supabase', 'migrations')).filter((f) => f.endsWith('.sql') && f < EVENTS);
+const NOT_A_CHAIR = 'Events are added by committee chairs and the media team. Ask your chair to add it, or ask the media team to set you up as a chair.';
 
 const nyDate = (offsetDays = 0) => {
   const d = new Date(Date.now() + offsetDays * 86400000);
@@ -38,7 +48,7 @@ const nyDate = (offsetDays = 0) => {
 };
 const step = (s) => console.log('·', s);
 
-const server = await startLiveServer({ port: 5181 });
+const server = await startLiveServer({ port: 5181, migrations: BEFORE_EVENTS });
 const browser = await chromium.launch();
 const errors = [];
 const opened = [];
@@ -82,18 +92,31 @@ const formError = async (page, re) => {
 const shot = async (page, name) => { if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `${SHOTS}/live-${name}.png` }); } };
 const one = async (sql, params) => (await server.sql(sql, params))[0];
 const reload = async (page) => { await page.reload(); await ready(page); };
+const closed = (page) => page.waitForSelector('#gc-drawer', { state: 'hidden' });
+// Asks the Data API directly from the page, with the page's own session when it has one.
+const ask = (page, calls) => page.evaluate(async (list) => {
+  const saved = JSON.parse(localStorage.getItem('gilcal.auth') || 'null');
+  const headers = { apikey: 'sb_publishable_test', 'Content-Type': 'application/json', Prefer: 'return=representation' };
+  if (saved) headers.Authorization = `Bearer ${saved.access_token}`;
+  const out = [];
+  for (const [method, path, body] of list) {
+    const r = await fetch(`/rest/v1/${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    out.push({ status: r.status, body: await r.json().catch(() => null) });
+  }
+  return out;
+}, calls);
 
 // ------------------------------------------------------------------ visitors
 step('a visitor sees only the sign-in prompt, and no calendar data is read');
 const visitor = await open('visitor', DESKTOP);
 const visitorReads = [];
-visitor.page.on('request', (r) => { if (/\/rest\/v1\/cal_(posts|requests)/.test(r.url())) visitorReads.push(r.url()); });
+visitor.page.on('request', (r) => { if (/\/rest\/v1\/cal_(posts|requests|events|assignments)/.test(r.url())) visitorReads.push(r.url()); });
 await reload(visitor.page);
 await visitor.page.waitForSelector('.empty h2:has-text("Sign in to see the calendar")');
 assert.equal(await visitor.page.locator('#gc-bar').isHidden(), true, 'no tabs or filters for visitors');
 assert.equal(await visitor.page.locator('#gc-actions a[href="directory.html"]').count(), 0, 'the link to the directory waits for a sign-in');
 assert.equal(await visitor.page.locator('#main-nav .nav-dropdown-menu a[href="directory.html"]').count(), 1, 'the site menu carries it for everyone');
-assert.equal(visitorReads.length, 0, 'the page does not even ask for posts');
+assert.equal(visitorReads.length, 0, 'the page does not even ask for posts, events, or assignments');
 
 step('the home page has a Sign in menu whose Content Calendar item opens the sign-in panel');
 const home = await open('home', DESKTOP, '/index.html');
@@ -146,7 +169,74 @@ await media.page.locator('.row', { hasText: 'Live smoke post' }).click();
 await media.page.selectOption('#gc-quick-status', 'ready');
 await toast(media.page, /Marked ready/);
 assert.equal((await one('select status from public.cal_posts where id = $1', [post.id])).status, 'ready');
+assert.equal(await D(media.page).locator('#gc-assigned').count(), 0, 'no Assigned to block before the database has assignments');
 await media.page.keyboard.press('Escape');
+
+// ------------------------------------------------------------------ events: before and after the migration
+step('before the events migration runs, the page offers nothing about events and nothing breaks');
+assert.equal(await one(`select to_regclass('public.cal_events') as t`).then((r) => r.t), null, 'this database has no events yet');
+assert.equal(await media.page.locator('[data-act="add-event"]').count(), 0, 'no Add event');
+assert.equal(await media.page.locator('.cat-toggle.ev').count(), 0, 'no Events filter');
+assert.equal(await media.page.locator('#gc-work').isHidden(), true, 'no work lists');
+assert.equal(await media.page.locator('#gc-desk-cover').count(), 0, 'no coverage line on the Desk');
+assert.doesNotMatch(await media.page.textContent('#gc-toast'), /could not load/i, 'and no complaint about it');
+await media.page.locator('.tab', { hasText: 'How it works' }).click();
+await media.page.waitForSelector('.guide');
+assert.doesNotMatch(await media.page.locator('.guide').innerText(), /Add event|media committee/, 'the guide leaves events out too');
+assert.deepEqual(errors, [], 'nothing went wrong in the browser');
+
+step('the events migration runs, and after a reload the page offers events');
+await server.migrate(EVENTS);
+await reload(media.page);
+await media.page.waitForSelector('#gc-actions [data-act="add-event"]');
+assert.match(await media.page.locator('.guide').innerText(), /Events and coverage[\s\S]*Assignments/, 'and the guide explains them');
+await media.page.locator('.tab', { hasText: 'Calendar' }).click();
+assert.match(await media.page.locator('.cat-toggle.ev').innerText(), /Events\s*0/);
+assert.match(await media.page.textContent('#gc-desk-cover'), /No upcoming events are waiting on coverage\./);
+assert.equal(await media.page.locator('#gc-work').isHidden(), false, 'the media team gets its work lists');
+assert.deepEqual((await ask(visitor.page, [['GET', 'cal_events?select=*'], ['GET', 'cal_assignments?select=*']])).map((r) => [r.status, Array.isArray(r.body)]),
+  [[403, false], [403, false]], 'a visitor who asks the Data API directly reads neither table');
+
+step('the media team adds an event that needs coverage');
+await media.page.locator('#gc-actions [data-act="add-event"]').click();
+await media.page.waitForSelector('#e-title');
+assert.equal(await media.page.inputValue('#e-name'), 'Eugene Aiken', 'his name is filled in');
+await media.page.fill('#e-title', 'Chapter holiday social');
+await media.page.fill('#e-date', nyDate(12));
+await media.page.fill('#e-start', '19:00');
+await media.page.fill('#e-end', '22:00');
+await media.page.fill('#e-location', 'Example Hall, Brooklyn');
+await media.page.selectOption('#e-committee', 'Social & Fundraising');
+await media.page.fill('#e-link', 'example.org/social');
+await media.page.check('#e-coverage');
+await D(media.page).getByRole('button', { name: 'Add event' }).click();
+await formError(media.page, /Links need to start with https:/);
+await media.page.fill('#e-link', 'https://example.org/social');
+await D(media.page).getByRole('button', { name: 'Add event' }).click();
+await formError(media.page, /Choose what you need: photos, video, or both\./);
+await media.page.check('input[name="e-kinds"][value="video"]');
+await media.page.check('input[name="e-kinds"][value="photo"]');
+await media.page.fill('#e-note', 'The toy drive table and a group photo.');
+await D(media.page).getByRole('button', { name: 'Add event' }).click();
+await toast(media.page, /Event added\. The media team will hear that it needs coverage\./);
+await closed(media.page);
+const social = await one(`select id, date::text as date, start_time::text as start_time, end_time::text as end_time, location, committee, link, coverage,
+  coverage_kinds, coverage_note, member_id, created_by, contact_name from public.cal_events where title = 'Chapter holiday social'`);
+assert.deepEqual(social, {
+  id: social.id, date: nyDate(12), start_time: '19:00:00', end_time: '22:00:00', location: 'Example Hall, Brooklyn',
+  committee: 'Social & Fundraising', link: 'https://example.org/social', coverage: true, coverage_kinds: ['photo', 'video'],
+  coverage_note: 'The toy drive table and a group photo.', member_id: null, created_by: staffUser.id, contact_name: 'Eugene Aiken'
+});
+const socialChip = media.page.locator('.chip.ev', { hasText: 'Chapter holiday social' });
+assert.equal(await socialChip.count(), 1, 'the event sits on the month grid, marked as an event');
+assert.equal(await socialChip.locator('.cam').count(), 1, 'its chip carries the camera');
+const socialRow = await media.page.locator('#gc-daypanel .row', { hasText: 'Chapter holiday social' }).innerText();
+assert.match(socialRow, /Event/);
+assert.match(socialRow, /7:00 PM to 10:00 PM/, 'the time the database keeps as 19:00:00 reads as a time of day');
+assert.match(socialRow, /Example Hall, Brooklyn/);
+assert.match(socialRow, /Needs coverage/);
+assert.match(await media.page.textContent('#gc-desk-cover'), /1 event needs coverage/);
+await shot(media.page, 'events-month');
 
 // ------------------------------------------------------------------ a brother: view only
 step('a brother joins on his phone with the chapter code and can only view');
@@ -175,6 +265,37 @@ await phone.page.locator('.row', { hasText: 'Live smoke post' }).click();
 assert.match(await D(phone.page).innerText(), /Caption for brothers/);
 await phone.page.keyboard.press('Escape');
 await shot(phone.page, 'phone-brother');
+
+step('he sees the event, and the database refuses his writes to events and assignments');
+assert.equal(await phone.page.locator('[data-act="add-event"]').count(), 0, 'Brothers cannot add events');
+assert.equal(await phone.page.locator('#gc-work').isHidden(), true, 'no work lists for a Brother with nothing assigned');
+await phone.page.locator('#gc-view .row', { hasText: 'Chapter holiday social' }).click();
+await phone.page.waitForSelector('#gc-drawer:not([hidden]) .dhead');
+assert.match(await D(phone.page).locator('.tags').textContent(), /Event.*Needs coverage/s);
+assert.match(await D(phone.page).innerText(), /7:00 PM to 10:00 PM[\s\S]*Example Hall, Brooklyn[\s\S]*Added by\s+Eugene Aiken/);
+assert.match(await D(phone.page).innerText(), /Social & Fundraising asked the media committee for photos and video\./);
+assert.equal(await D(phone.page).locator('#gc-assigned, #gc-assign, [data-act="assign"], [data-act="edit-event"]').count(), 0, 'nothing to assign or change');
+await phone.page.keyboard.press('Escape');
+assert.equal(await phone.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll on the phone');
+const brotherId = (await one(`select id from public.cal_members where display_name = 'Jean Louis'`)).id;
+const refused = await ask(phone.page, [
+  ['GET', 'cal_events?select=title'],
+  ['POST', 'cal_events', { date: nyDate(3), title: 'Not a real event', committee: 'Education', contact_name: 'Jean Louis' }],
+  ['PATCH', `cal_events?id=eq.${social.id}`, { title: 'Changed by a Brother' }],
+  ['DELETE', `cal_events?id=eq.${social.id}`],
+  ['POST', 'cal_assignments', { event_id: social.id, member_id: brotherId, assignee_name: 'Jean Louis' }],
+  ['POST', 'rpc/cal_save_event', { p_id: null, p_event: { title: 'Not a real event', date: nyDate(3), committee: 'Education', contact_name: 'Jean Louis' } }],
+  ['POST', 'rpc/cal_delete_event', { p_id: social.id }],
+  ['POST', 'rpc/cal_assign', { p_kind: 'event', p_id: social.id, p_person_kind: 'member', p_person_id: brotherId }],
+  ['POST', 'rpc/cal_set_media', { p_member_id: brotherId, p_media: true }]
+]);
+assert.deepEqual(refused[0], { status: 200, body: [{ title: 'Chapter holiday social' }] }, 'he reads the events');
+assert.deepEqual(refused.slice(1, 5).map((r) => r.status), [403, 403, 403, 403], 'no direct write to either table');
+assert.ok(refused.slice(1, 5).every((r) => /permission denied/.test(r.body.message)));
+assert.deepEqual(refused.slice(5).map((r) => r.body.message), [NOT_A_CHAIR, NOT_A_CHAIR, 'Only the media team can do that.', 'Only the media team can do that.'], 'and the functions say who can');
+assert.deepEqual(await server.sql('select title from public.cal_events'), [{ title: 'Chapter holiday social' }]);
+assert.equal((await one('select count(*)::int as n from public.cal_assignments')).n, 0);
+assert.equal((await one('select media from public.cal_members where id = $1', [brotherId])).media, false);
 
 // ------------------------------------------------------------------ the media team makes him a chair
 step('the media team makes him the Education chair');
@@ -281,6 +402,126 @@ await reload(phone.page);
 await phone.page.locator('.tab', { hasText: 'Requests' }).click();
 await phone.page.waitForSelector('.req:has-text("Alpha Academy college tour") .pill:has-text("On the calendar")');
 
+// ------------------------------------------------------------------ events, coverage, and assignments
+step("as a chair, he adds his committee's event and asks for photos");
+await phone.page.locator('#gc-actions [data-act="add-event"]').click();
+await phone.page.waitForSelector('#e-title');
+assert.equal(await phone.page.inputValue('#e-committee'), 'Education');
+assert.equal(await phone.page.inputValue('#e-name'), 'Jean Louis');
+await phone.page.fill('#e-title', 'Alpha Academy campus visit');
+await phone.page.fill('#e-date', nyDate(-1));
+await D(phone.page).getByRole('button', { name: 'Add event' }).click();
+await formError(phone.page, /That date has passed\. Choose today or a later date\./);
+await phone.page.fill('#e-date', nyDate(20));
+await phone.page.fill('#e-start', '10:00');
+await phone.page.check('#e-coverage');
+await phone.page.check('input[name="e-kinds"][value="photo"]');
+await phone.page.fill('#e-note', 'A group photo at the gate.');
+await shot(phone.page, 'events-form-phone');
+await D(phone.page).getByRole('button', { name: 'Add event' }).click();
+await toast(phone.page, /Event added\. The media team will hear that it needs coverage\./);
+await closed(phone.page);
+const visit = await one(`select id, start_time::text as start_time, end_time, committee, coverage, coverage_kinds, coverage_note, member_id, contact_name
+  from public.cal_events where title = 'Alpha Academy campus visit'`);
+assert.deepEqual(visit, {
+  id: visit.id, start_time: '10:00:00', end_time: null, committee: 'Education', coverage: true, coverage_kinds: ['photo'],
+  coverage_note: 'A group photo at the gate.', member_id: chairRow.id, contact_name: 'Jean Louis'
+});
+await phone.page.waitForSelector('.agendabar');
+await phone.page.locator('#gc-view .row', { hasText: 'Alpha Academy campus visit' }).click();
+await phone.page.waitForSelector('#gc-drawer:not([hidden]) .dhead');
+assert.match(await D(phone.page).locator('.tags').textContent(), /Needs coverage/);
+assert.equal(await D(phone.page).locator('[data-act="edit-event"]').count(), 1, 'he can change the event he added');
+assert.equal(await D(phone.page).locator('#gc-assign, [data-act="assign"]').count(), 0, 'a chair asks, and the media team assigns');
+await phone.page.keyboard.press('Escape');
+await phone.page.locator('#gc-view .row', { hasText: 'Chapter holiday social' }).click();
+await phone.page.waitForSelector('#gc-drawer:not([hidden]) .dhead');
+assert.equal(await D(phone.page).locator('[data-act="edit-event"]').count(), 0, "and not the media team's");
+await phone.page.keyboard.press('Escape');
+assert.deepEqual((await ask(phone.page, [['POST', 'rpc/cal_save_event', { p_id: social.id, p_event: { title: 'Changed by a chair', date: nyDate(12), committee: 'Education', contact_name: 'Jean Louis' } }],
+  ['POST', 'rpc/cal_delete_event', { p_id: social.id }]])).map((r) => r.body.message),
+  ['You can change only the events you added.', 'You can remove only the events you added.'], 'the database holds him to his own events');
+
+step('the media team puts him on the media committee');
+await media.page.getByRole('button', { name: 'Manage access' }).click();
+await media.page.waitForSelector('.person:has-text("Jean Louis")');
+await media.page.locator('.person', { hasText: 'Jean Louis' }).getByRole('button', { name: 'Add to media committee' }).click();
+await toast(media.page, /Jean Louis can now be assigned posts and coverage\./);
+await media.page.waitForSelector('.person:has-text("Jean Louis") .pill:has-text("Media committee")');
+assert.equal(await media.page.locator('.person', { hasText: 'Jean Louis' }).locator('.pill', { hasText: 'Chair' }).count(), 1, 'he is still a chair');
+assert.match(await media.page.locator('.person', { hasText: 'Jean Louis' }).locator('.person-meta').innerText(), /no email on file/);
+assert.deepEqual(await one(`select chair, media from public.cal_members where display_name = 'Jean Louis'`), { chair: true, media: true });
+await shot(media.page, 'events-access');
+await media.page.keyboard.press('Escape');
+
+step('the media team sees what needs coverage, and assigns its event to him and to a media team login');
+await reload(media.page);
+await media.page.locator('.tab', { hasText: 'Calendar' }).click();
+assert.match(await media.page.textContent('#gc-desk-cover'), /2 events need coverage/);
+assert.equal(await media.page.locator('#gc-req-badge').isHidden(), true, 'coverage does not count as a request');
+await media.page.locator('#gc-desk-cover button').click();
+await media.page.waitForSelector('.agendabar');
+assert.equal(await media.page.getAttribute('#gc-work [data-work="cover"]', 'aria-pressed'), 'true');
+assert.match(await media.page.textContent('#gc-view h2'), /Needs coverage/);
+assert.deepEqual(await media.page.locator('#gc-view .row .ttl').allTextContents(), ['Chapter holiday social', 'Alpha Academy campus visit']);
+await media.page.locator('#gc-view .row', { hasText: 'Chapter holiday social' }).click();
+await media.page.waitForSelector('#gc-drawer:not([hidden]) #gc-assign');
+assert.deepEqual(await media.page.locator('#gc-assign-who optgroup').evaluateAll((g) => g.map((x) => [x.label, ...[...x.children].map((o) => o.textContent)])),
+  [['Media team', 'Eugene Aiken'], ['Brothers on the media committee', 'Jean Louis (no email on file)']]);
+await media.page.selectOption('#gc-assign-who', { label: 'Jean Louis (no email on file)' });
+await media.page.fill('#gc-assign-note', 'Arrive early for setup shots.');
+await D(media.page).getByRole('button', { name: 'Assign', exact: true }).click();
+await toast(media.page, /Assigned to Jean Louis\. No email on file, so let him know\./);
+assert.match(await D(media.page).locator('.tags').textContent(), /Covered/);
+await media.page.selectOption('#gc-assign-who', { label: 'Eugene Aiken' });
+await D(media.page).getByRole('button', { name: 'Assign', exact: true }).click();
+await toast(media.page, /Assigned to you\./);
+assert.equal(await D(media.page).locator('.assignee').count(), 2, 'more than one person can have it');
+assert.match(await D(media.page).locator('#gc-assigned').innerText(), /Everyone on the media committee has this one\./);
+assert.deepEqual(await server.sql(`select post_id, event_id, member_id, staff_id, assignee_name, note, assigned_by, assigned_by_name
+  from public.cal_assignments order by created_at`), [
+  { post_id: null, event_id: social.id, member_id: chairRow.id, staff_id: null, assignee_name: 'Jean Louis', note: 'Arrive early for setup shots.', assigned_by: staffUser.id, assigned_by_name: 'Eugene Aiken' },
+  { post_id: null, event_id: social.id, member_id: null, staff_id: staffUser.id, assignee_name: 'Eugene Aiken', note: null, assigned_by: staffUser.id, assigned_by_name: 'Eugene Aiken' }
+]);
+await shot(media.page, 'events-drawer');
+await media.page.keyboard.press('Escape');
+await closed(media.page);
+assert.deepEqual(await media.page.locator('#gc-view .row .ttl').allTextContents(), ['Alpha Academy campus visit'], 'an event leaves the list once someone has it');
+assert.match(await media.page.textContent('#gc-desk-cover'), /1 event needs coverage/);
+assert.match(await media.page.textContent('#gc-mine'), /Chapter holiday social/, 'the rail lists what this login has');
+await media.page.locator('#gc-work [data-work="cover"]').click();
+
+step('the media team assigns him a post too');
+await media.page.locator('.tab', { hasText: 'Agenda' }).click();
+await media.page.locator('#gc-view .row', { hasText: 'Live smoke post' }).click();
+await media.page.waitForSelector('#gc-drawer:not([hidden]) #gc-assign');
+await media.page.selectOption('#gc-assign-who', { label: 'Jean Louis (no email on file)' });
+await D(media.page).getByRole('button', { name: 'Assign', exact: true }).click();
+await toast(media.page, /Assigned to Jean Louis\./);
+assert.match(await D(media.page).locator('.assignee').innerText(), /Jean Louis/);
+assert.deepEqual(await one('select member_id, event_id from public.cal_assignments where post_id = $1', [post.id]), { member_id: chairRow.id, event_id: null });
+await media.page.keyboard.press('Escape');
+await closed(media.page);
+
+step('he finds both under Assigned to me');
+await reload(phone.page);
+await phone.page.waitForSelector('#gc-view .row');
+assert.match(await phone.page.locator('#gc-work [data-work="mine"]').innerText(), /Assigned to me\s*2/);
+await phone.page.locator('#gc-work [data-work="mine"]').click();
+assert.match(await phone.page.textContent('#gc-view h2'), /Assigned to you/);
+assert.deepEqual(await phone.page.locator('#gc-view .row .ttl').allTextContents(), ['Chapter holiday social', 'Live smoke post']);
+assert.equal(await phone.page.locator('#gc-view .row .yours').count(), 2, 'each row says it is his');
+await phone.page.locator('#gc-view .row', { hasText: 'Chapter holiday social' }).click();
+await phone.page.waitForSelector('#gc-drawer:not([hidden]) .dhead');
+assert.match(await D(phone.page).locator('.assignees').innerText(), /Jean Louis\s+Assigned to you\s+Arrive early for setup shots\.\s+Eugene Aiken/i);
+assert.equal(await D(phone.page).locator('#gc-assign, [data-act="assign"], [data-act="unassign"], [data-act="edit-event"]').count(), 0, 'being on the media committee gives him no media team powers');
+await shot(phone.page, 'events-mine-phone');
+await phone.page.keyboard.press('Escape');
+await phone.page.locator('#gc-work [data-work="mine"]').click();
+assert.equal(await phone.page.getAttribute('#gc-work [data-work="mine"]', 'aria-pressed'), 'false');
+assert.equal(await phone.page.locator('.tab[data-view="results"]').isHidden(), true);
+assert.equal(await phone.page.locator('[data-act="add-post"], [data-act="access"]').count(), 0);
+
 // ------------------------------------------------------------------ a second device
 step('signing in on a laptop needs the right PIN, and signs out the phone');
 const laptop = await open('laptop', DESKTOP);
@@ -319,13 +560,20 @@ await toast(media.page, /no longer sends requests/);
 await reload(phone.page);
 await phone.page.waitForSelector('#gc-view .row, #gc-view .monthbar');
 assert.equal(await phone.page.locator('#gc-actions').getByRole('button', { name: 'Request a post' }).count(), 0);
+assert.equal(await phone.page.locator('[data-act="add-event"]').count(), 0, 'or add events');
+assert.match(await phone.page.locator('#gc-work [data-work="mine"]').innerText(), /Assigned to me\s*2/, 'he keeps what is assigned to him');
 
-step('the media team removes him; his request and files stay');
-await media.page.locator('.person', { hasText: 'Jean Louis' }).getByRole('button', { name: 'Remove' }).click();
-await media.page.locator('.person', { hasText: 'Jean Louis' }).getByRole('button', { name: 'Remove' }).click();
+step('the media team removes him; his request, files, and event stay, and his assignments go');
+await media.page.locator('.person', { hasText: 'Jean Louis' }).getByRole('button', { name: 'Remove', exact: true }).click();
+assert.match(await media.page.locator('.person', { hasText: 'Jean Louis' }).innerText(), /His requests and events stay\. Anything assigned to him comes off\./);
+await media.page.locator('.person', { hasText: 'Jean Louis' }).getByRole('button', { name: 'Remove', exact: true }).click();
 await toast(media.page, /removed/);
 assert.equal((await one(`select count(*)::int as n from public.cal_members`)).n, 0);
 assert.equal((await one(`select contact_name from public.cal_requests where title = 'Alpha Academy college tour'`)).contact_name, 'Jean Louis');
+assert.deepEqual(await one(`select member_id, contact_name from public.cal_events where title = 'Alpha Academy campus visit'`), { member_id: null, contact_name: 'Jean Louis' },
+  'his event stays, with his name on it');
+assert.deepEqual(await server.sql('select assignee_name, event_id from public.cal_assignments'), [{ assignee_name: 'Eugene Aiken', event_id: social.id }],
+  'what he had is free again, and the media team keeps its own');
 await reload(phone.page);
 await phone.page.waitForSelector('.empty h2:has-text("Sign in to see the calendar")');
 
@@ -508,4 +756,4 @@ if (errors.length) {
   console.error('Browser errors:\n' + errors.join('\n'));
   process.exit(1);
 }
-console.log('Live mode passed: visitors locked out, a brother who views, a chair who requests with files, the media team, and Results.');
+console.log('Live mode passed: visitors locked out, the page before and after the events migration, a brother who views, a chair who requests with files and adds an event, coverage and assignments, the media team, and Results.');

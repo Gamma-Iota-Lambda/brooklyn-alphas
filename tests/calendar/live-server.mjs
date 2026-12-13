@@ -40,8 +40,10 @@ const b64url = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
 // demo: serve the site with an empty config.js, so the page runs its demo and no database starts.
-export async function startLiveServer({ port = 5181, confirmEmail = false, demo = false } = {}) {
-  const h = demo ? null : await createDb({ postgrestTypes: true });
+// migrations: start the database on only these files from supabase/migrations, as a project that
+// has not run the later ones yet. migrate(file) then runs one, the way it is pasted into SQL Editor.
+export async function startLiveServer({ port = 5181, confirmEmail = false, demo = false, migrations = null } = {}) {
+  const h = demo ? null : await createDb({ postgrestTypes: true, migrations });
   const origin = `http://localhost:${port}`;
 
   // One database connection: run requests one at a time.
@@ -504,6 +506,7 @@ export async function startLiveServer({ port = 5181, confirmEmail = false, demo 
     // Waits for the Edge Function's background syncs.
     settle: async () => { while (background.length) await background.shift(); },
     sql: (q, params) => serial(() => h.sql(q, params)),
+    migrate: (file) => serial(() => h.migrate(file)),
     close: () => new Promise((resolve) => server.close(resolve))
   };
 }

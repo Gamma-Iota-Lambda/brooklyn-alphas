@@ -118,7 +118,7 @@ function seedEvents(state) {
 // Returns the event's fields, tidied.
 function cleanEvent(e) {
   if (!e || typeof e !== 'object') throw new Error('Fill in the event form.');
-  const text = (v) => String(v ?? '').trim().replace(/[ \t]+/g, ' ');
+  const text = (v) => String(v ?? '').trim().replace(/\s+/g, ' ');
   const date = String(e.date ?? '').trim();
   const realDate = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d); if (!m) return false; const x = new Date(+m[1], +m[2] - 1, +m[3]); return x.getMonth() === +m[2] - 1 && x.getDate() === +m[3]; };
   if (date && !realDate(date)) throw new Error('Use a real date for the event.');

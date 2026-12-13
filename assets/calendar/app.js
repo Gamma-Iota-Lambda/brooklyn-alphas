@@ -1062,6 +1062,27 @@ function resultsControl(prop, value, storeKey) {
 
 // ---------------------------------------------------------------- guide
 function renderGuide() {
+  // Events, coverage, and assignments are left out until the database has them.
+  const events = eventsOn() ? `<div>
+      <h3>Events and coverage</h3>
+      <p>An event is something the chapter is doing, with its date, time, and place. Events sit on the calendar beside the posts and carry a diamond in place of a category dot. An event is not a post: to get something posted, a chair still sends a request.</p>
+      <ul>
+        <li><b>Who adds them:</b> committee chairs and the media team, with Add event. An event shows on the calendar right away.</li>
+        <li><b>Changing one:</b> a chair can change or delete the events he added. The media team can change any event.</li>
+        <li><b>Asking for coverage:</b> tick the box that says you need the media committee to shoot the event, choose photos, video, or both, and say what to capture. The media team gets an email.</li>
+        <li><b>What you see:</b> the event shows Needs coverage until someone is assigned. Then it shows Covered.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Assignments</h3>
+      <p>The media team assigns posts and event coverage to people on the media committee. That is the media team itself, plus the Brothers the media team adds in Manage access.</p>
+      <ul>
+        <li><b>More than one person</b> can be on the same post or event, each with his own note.</li>
+        <li><b>He gets an email</b> when he is assigned, if the calendar has his address. It comes from his Brother directory record, or from his login if he is on the media team.</li>
+        <li><b>Finding yours:</b> anything you have is marked Assigned to you. Assigned to me, beside the filters, lists all of it.</li>
+        <li><b>On the media committee:</b> a Brother keeps signing in with his name and PIN. He sees which events still need coverage, and he gets no media team powers.</li>
+      </ul>
+    </div>` : '';
   el.view.innerHTML = `<div class="guide">
     <h2>How it works</h2>
     <div>
@@ -1083,26 +1104,7 @@ function renderGuide() {
         <li><b>Handles to tag:</b> partners, venues, and speakers.</li>
       </ul>
     </div>
-    <div>
-      <h3>Events and coverage</h3>
-      <p>An event is something the chapter is doing, with its date, time, and place. Events sit on the calendar beside the posts and carry a diamond in place of a category dot. An event is not a post: to get something posted, a chair still sends a request.</p>
-      <ul>
-        <li><b>Who adds them:</b> committee chairs and the media team, with Add event. An event shows on the calendar right away.</li>
-        <li><b>Changing one:</b> a chair can change or delete the events he added. The media team can change any event.</li>
-        <li><b>Asking for coverage:</b> tick the box that says you need the media committee to shoot the event, choose photos, video, or both, and say what to capture. The media team gets an email.</li>
-        <li><b>What you see:</b> the event shows Needs coverage until someone is assigned. Then it shows Covered.</li>
-      </ul>
-    </div>
-    <div>
-      <h3>Assignments</h3>
-      <p>The media team assigns posts and event coverage to people on the media committee. That is the media team itself, plus the Brothers the media team adds in Manage access.</p>
-      <ul>
-        <li><b>More than one person</b> can be on the same post or event, each with his own note.</li>
-        <li><b>He gets an email</b> when he is assigned, if the calendar has his address. It comes from his Brother directory record, or from his login if he is on the media team.</li>
-        <li><b>Finding yours:</b> anything you have is marked Assigned to you. Assigned to me, beside the filters, lists all of it.</li>
-        <li><b>On the media committee:</b> a Brother keeps signing in with his name and PIN. He sees which events still need coverage, and he gets no media team powers.</li>
-      </ul>
-    </div>
+    ${events}
     <div>
       <h3>Why three weeks</h3>
       <p>Three weeks covers design, review, and scheduling across Instagram, Threads, X, gil1906.org, and Substack, with room for district or region approval when a flyer needs it. Shorter notice is still welcome; the media team will tell you whether it can run.</p>
@@ -1119,7 +1121,7 @@ function renderGuide() {
         <li><b>Media team:</b> sign in with your email and password.</li>
       </ul>
       <h3 class="mt-gap">Who sees what</h3>
-      <p>Only brothers who sign in can see the calendar. Brothers can view every post and event, and who is assigned to each. Committee chairs also send requests, attach files, follow their requests through review, and add their committee's events. The media team edits the calendar, reviews requests, assigns posts and coverage, decides who is a chair and who is on the media committee, and sees how each post did on Instagram and Threads.</p>
+      <p>${eventsOn() ? "Only brothers who sign in can see the calendar. Brothers can view every post and event, and who is assigned to each. Committee chairs also send requests, attach files, follow their requests through review, and add their committee's events. The media team edits the calendar, reviews requests, assigns posts and coverage, decides who is a chair and who is on the media committee, and sees how each post did on Instagram and Threads." : 'Only brothers who sign in can see the calendar. Brothers can view every post. Committee chairs also send requests, attach files, and follow their requests through review. The media team edits the calendar, reviews requests, decides who is a chair, and sees how each post did on Instagram and Threads.'}</p>
       <p>For access or questions, contact ${esc(CONTACT)}.</p>
     </div>
     <div>
@@ -1129,7 +1131,7 @@ function renderGuide() {
     <div>
       <h3>Categories</h3>
       <ul class="legend">${CATS.map((c) => `<li class="k-${c.key}"><i class="dot"></i><span><b>${esc(c.label)}.</b> ${esc(c.desc)}</span></li>`).join('')}
-        <li><i class="mark"></i><span><b>Events.</b> What the chapter is doing, added by chairs and the media team. An event has no category.</span></li></ul>
+        ${eventsOn() ? '<li><i class="mark"></i><span><b>Events.</b> What the chapter is doing, added by chairs and the media team. An event has no category.</span></li>' : ''}</ul>
     </div>
     <div class="wide">
       <h3>The four national programs</h3>
@@ -1381,7 +1383,7 @@ function eventForm(data) {
   let date = (data && data.date) || S.sel || today;
   // A chair's events start today or later.
   if (!existing && isChair() && date < today) date = today;
-  const pre = existing || Object.assign(normEvent({ id: 'new' }), { title: '', date, contactName: isChair() ? S.me.name : '', committee: isChair() ? S.me.committee || '' : '' });
+  const pre = existing || Object.assign(normEvent({ id: 'new' }), { title: '', date, contactName: S.me.name || '', committee: isChair() ? S.me.committee || '' : '' });
   const editing = !!existing;
   return `<form class="dform" id="gc-form" data-kind="event" data-id="${esc(editing ? existing.id : '')}" novalidate>
     ${drawerHead(editing ? 'Edit event' : 'New event', editing ? existing.title : 'Add an event')}
@@ -1728,7 +1730,7 @@ function accessView() {
   const staff = A.staff ? A.staff.map((s) => esc(s.name)).join(', ') : '';
   return `${drawerHead('Media team', 'Manage access')}
   <div class="dbody">
-    <p class="m0 muted">Only signed-in brothers can see the calendar. Brothers view it; mark committee chairs below so they can send requests.</p>
+    <p class="m0 muted">Only signed-in brothers can see the calendar. Brothers view it; mark committee chairs below so they can send requests${eventsOn() ? ' and add events' : ''}.</p>
     <form class="block" id="gc-code-form" data-kind="code" novalidate>
       <h4>Chapter code</h4>
       ${fieldHTML('gc-new-code', 'New code', inputHTML('gc-new-code', 'text', '', 'minlength="6" autocomplete="off" autocapitalize="off" spellcheck="false"'), 'Brothers enter it the first time they sign in. Changing it keeps everyone signed in; share the new code at the next meeting.')}

@@ -219,7 +219,7 @@
 .gc .chip.ev { position: relative; background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .gc .chip.ev:hover { background: var(--gold-wash); }
 .gc .chip .mark { margin-top: 4px; }
-.gc .tm { color: var(--muted); font-variant-numeric: tabular-nums; }
+.gc .tm { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* An event chip reads in two lines: its time (or "Event"), then its name on one line. */
 .gc .chip.ev .t { display: block; flex: 1; }
 .gc .chip.ev .tm, .gc .chip.ev .tt { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
