@@ -17,8 +17,9 @@
 --   (cal_assignments). More than one person can be on a post or an event. Everyone who is signed
 --   in sees who has what.
 -- * Emails, through Resend with pg_net, the same path as request emails. The media team hears
---   when an event needs coverage. A person hears when something is assigned to him, and when an
---   event assigned to him moves or comes off the calendar.
+--   when an upcoming event needs coverage, at most once a day for each event. A person hears when
+--   something is assigned to him, and when an event assigned to him moves or comes off the
+--   calendar.
 --
 -- Design notes
 -- * Events and assignments are written only through the SECURITY DEFINER functions below. No API
@@ -43,7 +44,8 @@ alter table public.cal_members add column media boolean not null default false;
 
 -- A chapter event. member_id is the chair who added it (null for the media team) and contact_name
 -- the name he gave, which stays if his sign-in is removed. An end time can be earlier than the
--- start, for an event that runs past midnight.
+-- start, for an event that runs past midnight. coverage_asked_at is when the media team was last
+-- emailed that it needs coverage; the page does not use it.
 create table public.cal_events (
   id uuid primary key default gen_random_uuid(),
   date date not null,
@@ -58,6 +60,7 @@ create table public.cal_events (
   coverage_kinds text[] not null default '{}'
     check (coverage_kinds <@ array['photo', 'video']::text[]),
   coverage_note text check (coverage_note is null or char_length(coverage_note) <= 800),
+  coverage_asked_at timestamptz,
   member_id uuid references public.cal_members (id) on delete set null,
   created_by uuid references auth.users (id) on delete set null,
   contact_name text not null check (char_length(contact_name) between 2 and 80),
@@ -72,10 +75,42 @@ create table public.cal_events (
 create index cal_events_date_idx on public.cal_events (date);
 create index cal_events_member_idx on public.cal_events (member_id);
 
--- Keeps updated_at, updated_by, and created_at honest on events, the way it does on posts.
+-- Keeps updated_at, updated_by, and created_at honest on events, the way touch_post does on
+-- posts. When a Brother's sign-in or a login is removed, the event stops pointing at it
+-- (member_id, created_by, updated_by) and nothing else changes: that is not an edit, so the
+-- stamps stay as they were.
+create or replace function cal_private.touch_event()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  was public.cal_events;
+begin
+  if tg_op = 'INSERT' then
+    new.updated_at := cal_private.clock();
+    new.updated_by := (select auth.uid());
+    new.created_at := coalesce(new.created_at, cal_private.clock());
+    return new;
+  end if;
+  new.created_at := old.created_at;
+  was := old;
+  was.member_id := new.member_id;
+  was.created_by := new.created_by;
+  was.updated_by := new.updated_by;
+  if new is distinct from old and new is not distinct from was then
+    return new;
+  end if;
+  new.updated_at := cal_private.clock();
+  new.updated_by := (select auth.uid());
+  return new;
+end;
+$$;
+
 create trigger cal_events_touch
 before insert or update on public.cal_events
-for each row execute function cal_private.touch_post();
+for each row execute function cal_private.touch_event();
 
 -- Who has a post or an event. One row per person and item: the item is a post or an event, and
 -- the person is a Brother on the media committee (member_id) or a media team login (staff_id).
@@ -125,6 +160,10 @@ $$;
 
 -- Turns an event payload into checked fields, with messages written for the person filling in
 -- the form. When the event needs no coverage, what was asked for and the note are cleared.
+-- The one-line fields lose characters that take no room (a zero-width space, say) and a no-break
+-- space becomes a plain one, so a name cannot be blank and look filled in. Details and the note
+-- lose spaces and line breaks at both ends. The date has to be one someone would mean: 2000 or
+-- later, and no more than five years from today.
 create or replace function cal_private.event_from_json(p jsonb)
 returns public.cal_events
 language plpgsql
@@ -136,17 +175,20 @@ declare
   v_date text;
   v_start text;
   v_end text;
+  -- No-break space and narrow no-break space, which become spaces, then the characters that are
+  -- dropped: zero-width space, non-joiner and joiner, word joiner, and the byte order mark.
+  v_odd constant text := chr(160) || chr(8239) || chr(8203) || chr(8204) || chr(8205) || chr(8288) || chr(65279);
 begin
   if p is null or jsonb_typeof(p) <> 'object' then
     raise exception 'Fill in the event form.';
   end if;
-  e.title := cal_private.clean(p ->> 'title');
-  e.location := cal_private.clean(p ->> 'location');
-  e.committee := cal_private.clean(p ->> 'committee');
-  e.contact_name := cal_private.clean(p ->> 'contact_name');
-  e.details := nullif(trim(coalesce(p ->> 'details', '')), '');
+  e.title := cal_private.clean(translate(p ->> 'title', v_odd, '  '));
+  e.location := cal_private.clean(translate(p ->> 'location', v_odd, '  '));
+  e.committee := cal_private.clean(translate(p ->> 'committee', v_odd, '  '));
+  e.contact_name := cal_private.clean(translate(p ->> 'contact_name', v_odd, '  '));
+  e.details := nullif(btrim(coalesce(p ->> 'details', ''), E' \t\r\n'), '');
   e.link := nullif(trim(coalesce(p ->> 'link', '')), '');
-  e.coverage_note := nullif(trim(coalesce(p ->> 'coverage_note', '')), '');
+  e.coverage_note := nullif(btrim(coalesce(p ->> 'coverage_note', ''), E' \t\r\n'), '');
   begin
     e.coverage := coalesce((p ->> 'coverage')::boolean, false);
   exception when others then
@@ -159,6 +201,9 @@ begin
       raise exception 'not a date';
     end if;
     e.date := v_date::date;
+    if e.date < date '2000-01-01' or e.date > (cal_private.today() + interval '5 years')::date then
+      raise exception 'not a date anyone would mean';
+    end if;
   exception when others then
     raise exception 'Use a real date for the event.';
   end;
@@ -256,6 +301,17 @@ $$;
 -- ---------------------------------------------------------------------------
 -- Emails
 -- ---------------------------------------------------------------------------
+
+-- Free text on its way into an email: every line after the first starts with two spaces, so
+-- nothing a person typed can pass for one of the email's own lines.
+create or replace function cal_private.indented(p text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select regexp_replace(p, E'\r\n?|\n', E'\n  ', 'g')
+$$;
 
 -- The address the calendar knows for someone on the media committee: his login's for a media team
 -- login, and for a Brother the one on the directory record linked to his sign-in. Null when
@@ -358,10 +414,10 @@ begin
   end if;
   v_lines := v_lines || ('Needs: ' || cal_private.coverage_label(e.coverage_kinds));
   if e.coverage_note is not null then
-    v_lines := v_lines || ('Notes: ' || e.coverage_note);
+    v_lines := v_lines || ('Notes: ' || cal_private.indented(e.coverage_note));
   end if;
   if e.details is not null then
-    v_lines := v_lines || ('Details: ' || e.details);
+    v_lines := v_lines || ('Details: ' || cal_private.indented(e.details));
   end if;
   if e.link is not null then
     v_lines := v_lines || ('Link: ' || e.link);
@@ -380,8 +436,9 @@ end;
 $$;
 
 -- Tells the people assigned to an event that its date, time, or place changed, or that it came
--- off the calendar. One email each, so no one sees another person's address. An event whose date
--- has passed sends nothing: tidying up old events is not news.
+-- off the calendar. One email each, so no one sees another person's address, and one that
+-- cannot be sent does not stop the others. An event whose date has passed sends nothing: tidying
+-- up old events is not news.
 create or replace function cal_private.email_event_assignees(e public.cal_events, p_cancelled boolean, p_to text[])
 returns void
 language plpgsql
@@ -418,8 +475,12 @@ begin
   ];
 
   foreach v_to in array p_to loop
-    perform cal_private.email_person(
-      v_to, case when p_cancelled then 'Cancelled: ' else 'Changed: ' end || e.title, array_to_string(v_lines, E'\n'));
+    begin
+      perform cal_private.email_person(
+        v_to, case when p_cancelled then 'Cancelled: ' else 'Changed: ' end || e.title, array_to_string(v_lines, E'\n'));
+    exception when others then
+      raise warning 'GIL content calendar: an email about the change to event % was not sent: %', e.id, sqlerrm;
+    end;
   end loop;
 exception when others then
   raise warning 'GIL content calendar: the email about the change to event % was not sent: %', e.id, sqlerrm;
@@ -467,15 +528,16 @@ begin
       v_lines := v_lines || ('Needs: ' || cal_private.coverage_label(e.coverage_kinds));
     end if;
     if e.coverage_note is not null then
-      v_lines := v_lines || ('Notes from the committee: ' || e.coverage_note);
+      v_lines := v_lines || ('Notes from the committee: ' || cal_private.indented(e.coverage_note));
     end if;
   else
     select * into p from public.cal_posts where id = a.post_id;
-    v_title := p.title;
+    -- The media team types a post's title straight into the table, so it is put on one line here.
+    v_title := coalesce(cal_private.clean(p.title), 'Untitled post');
     v_lines := array[
       format('%s assigned you a post on the content calendar.', v_by),
       '',
-      'Post: ' || p.title,
+      'Post: ' || v_title,
       'Post date: ' || to_char(p.date, 'FMDay, FMMonth FMDD, YYYY'),
       'Format: ' || coalesce(v_formats ->> p.format, p.format)
     ];
@@ -486,7 +548,7 @@ begin
     end if;
   end if;
   if a.note is not null then
-    v_lines := v_lines || ('Note for you: ' || a.note);
+    v_lines := v_lines || ('Note for you: ' || cal_private.indented(a.note));
   end if;
   v_lines := v_lines || array[
     '',
@@ -508,8 +570,11 @@ $$;
 
 -- Adds an event (p_id null) or changes one. The media team adds and changes any event. A chair
 -- adds events and changes the ones he added. A new event that needs coverage, or a change that
--- asks for it, emails the media team. A change of date, time, or place emails whoever is assigned.
--- A change that leaves the name blank keeps the name already on the event.
+-- asks for it, emails the media team, and coverage_asked_at keeps when. An event whose date has
+-- passed sends no such email. Nor does one that already sent it in the last 24 hours, so turning
+-- coverage off and on again does not fill the media team's inboxes. A change of date, time, or
+-- place emails whoever is assigned. A change that leaves the name blank keeps the name already on
+-- the event.
 create or replace function public.cal_save_event(p_id uuid, p_event jsonb)
 returns public.cal_events
 language plpgsql
@@ -525,6 +590,7 @@ declare
   v_member uuid := cal_private.member_id();
   v_now timestamptz := cal_private.clock();
   v_today date := cal_private.today();
+  v_ask boolean;
 begin
   if not v_staff and not cal_private.is_chair() then
     if v_member is not null then
@@ -557,16 +623,22 @@ begin
     raise exception 'You have 40 upcoming events on the calendar. Remove one, or ask the media team.';
   end if;
 
+  -- Whether the media team is emailed that it needs coverage: the event is new or the change
+  -- turns coverage on, its date has not passed, and it has not asked in the last 24 hours.
+  v_ask := e.coverage and e.date >= v_today
+    and (p_id is null or not cur.coverage)
+    and (p_id is null or cur.coverage_asked_at is null or cur.coverage_asked_at < v_now - interval '24 hours');
+
   if p_id is null then
     insert into public.cal_events (
       date, start_time, end_time, title, location, committee, details, link, coverage, coverage_kinds,
-      coverage_note, member_id, created_by, contact_name, created_at, updated_at)
+      coverage_note, coverage_asked_at, member_id, created_by, contact_name, created_at, updated_at)
     values (
       e.date, e.start_time, e.end_time, e.title, e.location, e.committee, e.details, e.link, e.coverage,
-      e.coverage_kinds, e.coverage_note, case when v_staff then null else v_member end, v_uid, e.contact_name,
-      v_now, v_now)
+      e.coverage_kinds, e.coverage_note, case when v_ask then v_now end,
+      case when v_staff then null else v_member end, v_uid, e.contact_name, v_now, v_now)
     returning * into e;
-    if e.coverage then
+    if v_ask then
       perform cal_private.email_coverage_needed(e, v_uid);
     end if;
     return e;
@@ -575,10 +647,11 @@ begin
   update public.cal_events
   set date = e.date, start_time = e.start_time, end_time = e.end_time, title = e.title, location = e.location,
       committee = e.committee, details = e.details, link = e.link, coverage = e.coverage,
-      coverage_kinds = e.coverage_kinds, coverage_note = e.coverage_note, contact_name = e.contact_name
+      coverage_kinds = e.coverage_kinds, coverage_note = e.coverage_note, contact_name = e.contact_name,
+      coverage_asked_at = case when v_ask then v_now else cur.coverage_asked_at end
   where id = p_id
   returning * into e;
-  if e.coverage and not cur.coverage then
+  if v_ask then
     perform cal_private.email_coverage_needed(e, v_uid);
   end if;
   if (e.date, e.start_time, e.end_time, e.location) is distinct from (cur.date, cur.start_time, cur.end_time, cur.location) then
@@ -681,7 +754,8 @@ $$;
 
 -- Everyone a post or an event can be assigned to: the media team's logins, then the Brothers
 -- marked as media committee members, each group by name. A Brother who chose Media as his
--- committee when he signed in is not on it until the media team marks him.
+-- committee when he signed in is not on it until the media team marks him. Someone who has a
+-- media team login and also signed in as a Brother with it is listed once, as the login.
 create or replace function public.cal_assignable()
 returns table (kind text, id uuid, name text, has_email boolean)
 language plpgsql
@@ -701,6 +775,7 @@ begin
       select 'member'::text, m.id, m.display_name, cal_private.person_email(m.id, null) is not null, 2
       from public.cal_members m
       where m.media
+        and not exists (select 1 from public.cal_staff s where s.user_id = m.user_id)
     ) x
     order by x.ord, lower(x.name), x.id;
 end;
@@ -713,7 +788,10 @@ $$;
 -- Assigns a post or an event to someone on the media committee. p_kind is 'post' or 'event', p_id
 -- the post's id or the event's id as text, and p_person_kind 'staff' (a media team login, by its
 -- user id) or 'member' (a marked Brother, by his member id). Returns {assignment, emailed}:
--- emailed is true when an email went out to him.
+-- emailed is true when an email went out to him. The item and the person are read with a lock
+-- that waits for anyone removing them at the same moment, so the answer is a plain sentence. A
+-- media team login who also signed in as a Brother with it is one person: he is on a post or an
+-- event once, whichever way he was chosen.
 create or replace function public.cal_assign(
   p_kind text, p_id text, p_person_kind text, p_person_id uuid, p_note text default null)
 returns jsonb
@@ -723,25 +801,27 @@ set search_path = ''
 as $$
 declare
   v_uid uuid := (select auth.uid());
-  v_note text := nullif(trim(coalesce(p_note, '')), '');
+  v_note text := nullif(btrim(coalesce(p_note, ''), E' \t\r\n'), '');
   v_post text;
   v_event uuid;
   v_member uuid;
   v_staff uuid;
   v_name text;
   v_media boolean;
+  v_twin_member uuid;
+  v_twin_staff uuid;
   a public.cal_assignments;
 begin
   perform cal_private.assert_staff();
 
   if p_kind = 'post' then
-    select p.id into v_post from public.cal_posts p where p.id = p_id;
+    select p.id into v_post from public.cal_posts p where p.id = p_id for key share;
     if v_post is null then
       raise exception 'That post no longer exists.';
     end if;
   elsif p_kind = 'event' then
     if coalesce(p_id, '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
-      select x.id into v_event from public.cal_events x where x.id = p_id::uuid;
+      select x.id into v_event from public.cal_events x where x.id = p_id::uuid for key share;
     end if;
     if v_event is null then
       raise exception 'That event no longer exists.';
@@ -751,9 +831,13 @@ begin
   end if;
 
   if p_person_kind = 'staff' then
-    select s.user_id, s.display_name into v_staff, v_name from public.cal_staff s where s.user_id = p_person_id;
+    select s.user_id, s.display_name into v_staff, v_name
+    from public.cal_staff s where s.user_id = p_person_id for key share;
+    select m.id into v_twin_member from public.cal_members m where m.user_id = v_staff;
   elsif p_person_kind = 'member' then
-    select m.id, m.display_name, m.media into v_member, v_name, v_media from public.cal_members m where m.id = p_person_id;
+    select m.id, m.display_name, m.media, m.user_id into v_member, v_name, v_media, v_twin_staff
+    from public.cal_members m where m.id = p_person_id for key share;
+    select s.user_id into v_twin_staff from public.cal_staff s where s.user_id = v_twin_staff;
   else
     raise exception 'Choose someone from the media committee.';
   end if;
@@ -765,6 +849,12 @@ begin
   end if;
   if char_length(coalesce(v_note, '')) > 300 then
     raise exception 'Keep the note under 300 characters.';
+  end if;
+  if exists (
+       select 1 from public.cal_assignments x
+       where (x.post_id = v_post or x.event_id = v_event)
+         and (x.member_id = v_twin_member or x.staff_id = v_twin_staff)) then
+    raise exception '% already has this one.', v_name;
   end if;
 
   insert into public.cal_assignments (
@@ -816,6 +906,7 @@ grant all on public.cal_events, public.cal_assignments to service_role;
 
 -- Only the functions above run these.
 revoke execute on function
+  cal_private.touch_event(), cal_private.indented(text),
   cal_private.member_json(public.cal_members), cal_private.event_from_json(jsonb),
   cal_private.event_when(public.cal_events), cal_private.coverage_label(text[]),
   cal_private.person_email(uuid, uuid), cal_private.is_own_email(text),
