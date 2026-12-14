@@ -195,9 +195,11 @@ test('every page carries the same lines for Escape, Tab in the phone menu, and t
   assert.match(first, /const stops = \[\.\.\.mobileMenu\.querySelectorAll\('a\[href\], button'\)\];/);
   assert.match(first, /if \(next >= 0\) \{ e\.preventDefault\(\); stops\[next\]\.focus\(\); \}/);
   // Whether a tap is a first tap is read from what holds the menu open as the finger comes down:
-  // "open", the pointer, or focus inside. Whether the menu can be seen does not say, because a
-  // menu fades for a quarter of a second after it has closed.
-  assert.match(first, /firstTap = label && !inside\.matches\('\.open, :hover:not\(\.shut-hover\), :focus-within:not\(\.shut\)'\) \? label : null;/);
+  // "open", the pointer, or focus inside that came from the keyboard. Whether the menu can be
+  // seen does not say, because a menu fades for a quarter of a second after it has closed. Focus
+  // a tap left on the label does not count: a swipe closes the menu and leaves that focus there.
+  assert.match(first, /try \{ byFocus = inside\.matches\(':focus-within:not\(\.shut\):has\(:focus-visible\)'\); \}\s*catch \{ byFocus = inside\.matches\(':focus-within:not\(\.shut\)'\); \}/, 'focus holds a menu open only when it came from the keyboard, as in style.css');
+  assert.match(first, /firstTap = label && !\(inside\.matches\('\.open, :hover:not\(\.shut-hover\)'\) \|\| byFocus\) \? label : null;/);
   assert.doesNotMatch(first, /getComputedStyle|visibility/, 'the fading menu is not asked');
   assert.match(first, /dropdowns\.forEach\(d => d\.classList\.remove\('shut-hover'\)\);\s*\}, true\);/, 'a tap or a click starts afresh after Escape');
   // The first tap opens a menu only where there is no hover, and never for the keyboard (detail 0).
@@ -213,6 +215,7 @@ test('every page carries the same lines for Escape, Tab in the phone menu, and t
   const css = readFileSync(join(root, 'style.css'), 'utf8');
   assert.match(css, /\.nav-dropdown:hover:not\(\.shut-hover\) \.nav-dropdown-menu,\s*\.nav-dropdown:focus-within:not\(\.shut\) \.nav-dropdown-menu,\s*\.nav-dropdown\.open \.nav-dropdown-menu \{\s*visibility: visible;/, 'style.css: "open" shows a menu, as hover and focus do, and Escape\'s two marks switch those two off');
   assert.match(css, /\.nav-dropdown:focus-within:not\(:hover\):not\(\.open\):not\(:has\(:focus-visible\)\) \.nav-dropdown-menu \{/, 'style.css: a menu a tap opened is not hidden again');
+  assert.match(css, /\.nav-dropdown\.shut:not\(\.open\) \.nav-dropdown-menu,\s*\.nav-dropdown\.shut-hover:not\(\.open\) \.nav-dropdown-menu \{\s*transition-duration: 0s;/, 'style.css: a menu Escape shut does not fade, so its rows cannot take focus on the way out');
 });
 
 test('every page that fades out before following a link shows itself again when Back returns to it', () => {

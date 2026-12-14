@@ -548,7 +548,14 @@
       const label = inside && e.target.closest('#main-nav .nav-dropdown > a');
       // The label of a menu that nothing holds open as the finger comes down. Whether the menu
       // can still be seen does not say: it takes a quarter of a second to fade after it closes.
-      firstTap = label && !inside.matches('.open, :hover:not(.shut-hover), :focus-within:not(.shut)') ? label : null;
+      // Focus holds a menu open only when it came from the keyboard, as in style.css. A tap leaves
+      // focus on the label, and a swipe that closes the menu does not take it away.
+      let byFocus = false;
+      if (label) {
+        try { byFocus = inside.matches(':focus-within:not(.shut):has(:focus-visible)'); }
+        catch { byFocus = inside.matches(':focus-within:not(.shut)'); }
+      }
+      firstTap = label && !(inside.matches('.open, :hover:not(.shut-hover)') || byFocus) ? label : null;
       // A tap or a click is a fresh start for a menu that Escape shut under the pointer.
       dropdowns.forEach(d => d.classList.remove('shut-hover'));
     }, true);

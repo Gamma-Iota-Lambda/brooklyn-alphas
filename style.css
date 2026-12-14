@@ -292,6 +292,12 @@ body {
     pointer-events: none;
   }
 }
+/* A menu that Escape shut goes at once. While it faded its rows could still take focus, so a Tab
+   pressed right after Escape landed on one and lost focus when the menu was gone. */
+.nav-dropdown.shut:not(.open) .nav-dropdown-menu,
+.nav-dropdown.shut-hover:not(.open) .nav-dropdown-menu {
+  transition-duration: 0s;
+}
 /* The Sign in menu hangs from the right edge of its button, so it cannot leave the screen. */
 .nav-account-menu {
   top: calc(100% + 6px);

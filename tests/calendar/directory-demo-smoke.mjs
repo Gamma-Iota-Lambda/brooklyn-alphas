@@ -179,6 +179,19 @@ const guestForm = '#gc-view #gc-form[data-kind="guest"]';
   await page.waitForTimeout(400);
   assert.equal(await menuShows(), true, 'the menu opens again once focus has left and come back');
   await page.keyboard.press('Escape');
+  // Tab straight after Escape, from a row of the menu: the menu is gone at once, so focus goes to
+  // the next stop in the bar and is not dropped a moment later.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => !!document.activeElement.closest('#main-nav .nav-account-menu')), true, 'focus is on a row of the Sign in menu');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(700);
+  assert.deepEqual(await page.evaluate(() => [document.activeElement === document.body, !!document.activeElement.closest('#main-nav .nav-dropdown-menu')]), [false, false], 'Tab right after Escape lands on something that keeps focus, not on a row of the closing menu');
+  assert.equal(await menuShows(), false);
 
   step('visitor: Sign in on the first card opens the drawer, and its line for visiting Brothers opens the form');
   await gil.locator('[data-act="signin"]').click();
@@ -250,7 +263,14 @@ const guestForm = '#gc-view #gc-form[data-kind="guest"]';
   step('visitor: what he has typed is still there after Back and Forward and after another tab, and is saved nowhere');
   const typed = () => page.evaluate(() => ['f-first_name', 'f-last_name', 'f-city'].map((id) => document.getElementById(id).value).concat(document.getElementById('f-greetings').checked));
   await page.fill('#f-city', 'Accra');
-  await page.locator('#f-greetings').uncheck({ force: true });
+  // The switch is turned with the keyboard. A click is aimed at a place on screen, and the page
+  // can still be scrolling the form into view at that moment.
+  const greetings = async (on) => {
+    await page.locator('#f-greetings').focus();
+    await page.keyboard.press('Space');
+    assert.equal(await page.locator('#f-greetings').isChecked(), on);
+  };
+  await greetings(false);
   await page.goBack();
   await page.waitForSelector('#gc-view .ways');
   await page.goForward();
@@ -265,7 +285,7 @@ const guestForm = '#gc-view #gc-form[data-kind="guest"]';
   const saved = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage), document.cookie, location.href, history.state]));
   assert.doesNotMatch(saved, /Kofi|Mensah|Accra/, 'nothing typed is in storage, a cookie or the address');
   await page.fill('#f-city', '');
-  await page.locator('#f-greetings').check({ force: true });
+  await greetings(true);
 
   await page.fill('#f-email', 'kofi@example.org');
   await page.fill('#f-initiation_chapter', 'Kappa Chapter');
@@ -411,6 +431,41 @@ for (const viewport of [{ width: 320, height: 460 }, { width: 390, height: 600 }
   });
   assert.ok(at.top >= at.bar - 1 && at.bottom <= at.screen, `the heading is between the menu bar and the bottom of the screen: ${JSON.stringify(at)}`);
   assert.equal(at.focused, true, 'and focus is on it');
+  await ctx.close();
+}
+
+// ------------------------------------------------------------------ touch screen, the bar's menus
+{
+  step('touch screen, 1180 wide: a menu that a swipe closed opens again on the next tap, and the tap after that follows the link');
+  const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true, timezoneId: 'America/New_York' });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.route((url) => url.origin !== BASE, (r) => r.abort());
+  await page.goto(`${BASE}/events.html`, { waitUntil: 'load' });
+  await page.waitForTimeout(600);
+  const label = page.locator('#main-nav .nav-dropdown > a', { hasText: 'Scholarship' });
+  const box = await label.boundingBox();
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const state = () => page.evaluate(() => {
+    const d = [...document.querySelectorAll('#main-nav .nav-dropdown')].find((el) => /Scholarship/.test(el.querySelector(':scope > a').textContent));
+    return { page: location.pathname.split('/').pop() + location.hash, shows: getComputedStyle(d.querySelector('.nav-dropdown-menu')).visibility === 'visible', focusOnLabel: document.activeElement === d.querySelector(':scope > a') };
+  });
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(500);
+  assert.deepEqual(await state(), { page: 'events.html', shows: true, focusOnLabel: true }, 'the first tap opens the menu');
+  // A finger drags the page up. No tap comes of it, so focus stays on the label.
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 590, y: 560, id: 1 }] });
+  for (let i = 1; i <= 12; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 590, y: 560 - i * 25, id: 1 }] }); await page.waitForTimeout(16); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(900);
+  assert.ok(await page.evaluate(() => window.scrollY) > 100, 'the swipe scrolled the page');
+  assert.deepEqual(await state(), { page: 'events.html', shows: false, focusOnLabel: true }, 'the swipe closed the menu and left focus on its label');
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(900);
+  assert.deepEqual(await state(), { page: 'events.html', shows: true, focusOnLabel: true }, 'the next tap opens the menu again and stays on the page');
+  await page.touchscreen.tap(x, y);
+  await page.waitForURL(/index\.html#scholarship$/);
   await ctx.close();
 }
 
