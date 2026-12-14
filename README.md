@@ -14,7 +14,7 @@ This is the official website for Gamma Iota Lambda Chapter of Alpha Phi Alpha Fr
 
 ```
 /
-├── index.html                  # Homepage (hero, about, programs, history, meetings, contact)
+├── index.html                  # Homepage (hero, about, programs, meetings, the For Brothers block, history, scholarship, contact)
 ├── alpha-academy.html          # Alpha Academy program page
 ├── chapter-history.html        # Full chapter history
 ├── executive-board.html        # 2026–2027 Executive Board, with bios
@@ -23,7 +23,9 @@ This is the official website for Gamma Iota Lambda Chapter of Alpha Phi Alpha Fr
 ├── recommended-readings.html   # Curated reading list
 ├── scholarship.html            # Judge Myles A. Paige Scholarship
 ├── press.html                  # Press kit for journalists: facts, media contact, and downloads
-├── calendar.html               # Content calendar for the media team and brothers (under Sign in in every page's menu bar)
+├── events.html                 # Chapter events, with photo carousels
+├── directory.html              # Brother Directory, and the visiting Brothers form (under Chapter and under Sign in in every page's menu bar)
+├── calendar.html               # Content calendar for the media team and brothers: posts, events, and who has each (under Sign in in every page's menu bar)
 ├── 404.html                    # Custom not-found page
 ├── style.css                   # All shared styles (single stylesheet)
 ├── sitemap.xml                 # XML sitemap for Google indexing
@@ -79,8 +81,11 @@ Every page has a **Sign in** button in the bar at the top, between the social ic
 
 - **On phones and tablets:** the bar keeps Sign in down to 901 pixels wide. The phone menu, which takes over from the links at 1100 pixels and under, has it at its foot: a Sign in button beside RSVP Meeting, with two smaller links under them, "Visiting Brother? Add your info" and "Content calendar". The Chapter menu also lists Visiting Brothers, in the bar and in the phone menu.
 - **A link to the page it is on:** on `directory.html` and `calendar.html`, a link back to the same page is written as the `#...` part alone (`#signin`, `#guest`). Every page fades out before following a link, and a link to the same page with only a new `#...` never loads again, so the page would stay blank.
+- **Touch screens and the keyboard:** a touch screen has no hover, so there the first tap on a menu label in the bar (History, Chapter, Programs, Scholarship, Sign in) opens its menu and the second tap follows the link. A tap anywhere else closes it, and so does a swipe that scrolls the page; the next tap on the label opens it again. Escape closes an open menu however it was opened. If focus was in that menu it goes to the menu's own label, and the menu stays shut until focus moves off it. A menu the pointer was holding open stays shut until the pointer leaves it. In the phone menu, Escape closes it and puts focus back on the menu button, and Tab goes round inside the menu.
+- **Back:** every page fades out before following a link. Browsers keep the page as it was left, so each page that fades also shows itself again on `pageshow`. Without that line, Back lands on a black page.
+- **Larger browser text:** the widths at which the bar gives parts up are written in em (the width in px divided by 16), so a reader whose browser text is set larger gets each step sooner and the chapter name is not cut short.
 - **Where it is:** the `nav-account` block in each page's `main-nav`, and `mobile-menu-actions` and `mobile-menu-more` in each page's phone menu. Their look is in the `NAV`, `NAV DROPDOWN` and `MOBILE NAV` parts of `style.css`, and the widths at which the bar gives parts up are listed at the top of its `RESPONSIVE` part.
-- **Test:** `tests/calendar/site-nav.test.mjs` checks the button, its three links and the phone menu's links on every page.
+- **Test:** `tests/calendar/site-nav.test.mjs` checks the button, its three links and the phone menu's links on every page. It also checks that every page carries the same script lines for Escape, Tab and taps, the `pageshow` line, and the bar's steps in `style.css`. The menu and those lines are copied by hand into every page, so change them on all pages at once.
 
 ### The Founders' Day banner
 
@@ -108,7 +113,7 @@ On the same days as the banner, the home page opens a pop-up wishing the Brother
 The home page (`index.html`) has a black band right under Chapter Meetings that shows Brothers the two ways in. It holds two cards, side by side on screens 800 pixels wide or more and one above the other on smaller ones.
 
 - **Gamma Iota Lambda Brothers:** what the Brother Directory is for and how to sign in, a **Sign in** button to `directory.html#signin`, and a smaller **Content calendar** link to `calendar.html#signin`.
-- **Visiting Brothers:** a Brother from another chapter, or not affiliated with one yet, adds his details with no sign-in. Its **Add your info** button goes to `directory.html#guest`.
+- **Visiting Brothers:** a Brother from another chapter, or not affiliated with one yet, adds his details with no sign-in. Its **Add your info** button goes to `directory.html#guest`. What he has typed is still in the form if he leaves it with Back or a tab and comes back. It is held in the open page only, never saved on the device, and it is gone once the form is sent or the page is loaded again.
 - **Where it is:** the `brothers` section between the `meeting` and `history` sections of `index.html`. Its look is the `FOR BROTHERS (HOME PAGE)` part of `style.css`, and every class of its own starts with `brothers-`. It is left out of the menus on purpose: the Sign in menu carries the same three links.
 - **Wording:** edit the text in the section. Keep the sentence on how to sign in the same as the directory's own ("Sign in with the chapter code the first time, then with your name and PIN").
 - **If one of the three addresses changes:** change it here, and in the Sign in menu and the phone menu on every page.
@@ -265,29 +270,31 @@ Each year, update `scholarship.html`:
 
 ## Content Calendar
 
-`calendar.html` is the media team's content calendar for the fraternal year: holidays, Divine Nine Founders' Days, national program posts, notable Alpha men, monthly series, and chapter events, with a way for committee chairs to request posts. Bro. Eugene Aiken, Associate Editor of the Sphinx, runs it for the media team.
+`calendar.html` is the media team's content calendar for the fraternal year. It holds two kinds of entry. Posts are what goes out on @gil1906: holidays, Divine Nine Founders' Days, national program posts, notable Alpha men, monthly series, and chapter events, with a way for committee chairs to request them. Events are what the chapter is doing, with a date, time, and place, added by committee chairs and the media team, with a way to ask the media committee to shoot them. Posts and event coverage can be assigned to people on the media committee. Bro. Eugene Aiken, Associate Editor of the Sphinx, runs it for the media team.
 
 - **Address:** www.gil1906.org/calendar. The **Sign in** menu in the bar at the top of every page lists it as Content Calendar, the phone menu has a Content calendar link under its buttons, and the home page's For Brothers block links to it too. All three open it at the sign-in panel. It isn't in the sitemap, and it asks search engines not to index it.
-- **Who sees what:** visitors see only a sign-in prompt. Brothers sign in with the chapter code, their name, and a PIN, and view every post. Committee chairs are brothers the media team marks as chairs in Manage access; they also send and follow requests. The media team signs in with an email and password and edits everything.
+- **Who sees what:** visitors see only a sign-in prompt. Brothers sign in with the chapter code, their name, and a PIN, and view every post and event, and who is assigned to each. Committee chairs are brothers the media team marks as chairs in Manage access; they also send and follow requests, and add their committee's events. The media team signs in with an email and password and edits everything.
+- **Events and coverage:** chairs and the media team add events, and they show on the calendar right away, marked with a diamond. A chair changes the events he added; the media team changes any. Whoever adds an event can ask the media committee for photos, video, or both. An upcoming event shows Needs coverage until someone is assigned, then Covered. An event that is over no longer says it needs coverage. The media team gets an email when an upcoming event asks for coverage, at most once a day for each event.
+- **Assignments:** the media committee is the media team plus the Brothers the media team marks in Manage access. The media team assigns posts and event coverage to them, to more than one person if needed. A marked Brother keeps signing in with his name and PIN, finds his work under Assigned to me, and gets no media team powers. He is emailed when something is assigned to him, and when an event he has moves or is cancelled, if his Brother directory record is linked to his sign-in and has his email.
 - **Requests:** only committee chairs send them, at least three weeks ahead. They attach photos, videos, or PDFs in the form (up to 10 files, 50 MB each) or share a Google Drive link. Each new request emails the media team through Resend. The media team asks questions, declines, or adds them to the calendar, and the chair follows the status on the same page. It's built to take over from the Google Form the chapter has used for content requests.
 - **Platforms:** Instagram, Threads, X, gil1906.org, Substack, and WhatsApp. Facebook is off while the chapter has no access to it.
-- **Exports:** the Agenda view downloads a spreadsheet (CSV) or a calendar file (.ics) for Google Calendar, Outlook, or Apple Calendar.
+- **Exports:** the Agenda view downloads a spreadsheet (CSV) or a calendar file (.ics) for Google Calendar, Outlook, or Apple Calendar. Both carry the posts and the events shown. In the spreadsheet an event's category reads Event, and four columns at the end give the time, the place, the coverage asked for, and who is assigned. The other columns keep the names they have for posts, so an event's link is under "Post link" and its details are under "Notes". A cell that starts with =, +, -, or @ gets a single quote in front, so a spreadsheet shows what was typed and does not run it as a formula. In the calendar file an event with a start time is a timed entry, and one without takes the whole day.
 - **Results:** the media team's Results tab shows how posts do on Instagram and Threads: followers over time, planned posts against what went out each month, average views by category, format, and national program, and top posts. A Supabase Edge Function signs in to @gil1906, keeps its access in Supabase Vault, and brings in every post's numbers each night, matching posts to the calendar by date. Setup is under Instagram and Threads results in [`supabase/README.md`](supabase/README.md).
 
-**Demo and live.** With `assets/calendar/config.js` empty, the page runs a demo on sample data saved in each visitor's browser. To go live, follow [`supabase/README.md`](supabase/README.md): create a Supabase project, run the SQL files in order, change two sign-in settings, and paste the project's address and publishable key into `config.js`.
+**Demo and live.** With `assets/calendar/config.js` empty, the page runs a demo on sample data saved in each visitor's browser. To go live, follow [`supabase/README.md`](supabase/README.md): create a Supabase project, run the SQL files in order, change two sign-in settings, and paste the project's address and publishable key into `config.js`. Events, coverage, and assignments come with `supabase/migrations/20261213000100_calendar_events.sql`. A project that is already live runs that one file, then marks the media committee in Manage access. Until it has run, the page works as before and leaves events out.
 
 **Files:**
 - `calendar.html` holds the site's nav and footer around the calendar.
-- `assets/calendar/app.js` draws the page; `api-live.js` talks to Supabase and `api-demo.js` runs the demo. Both expose the same methods.
+- `assets/calendar/app.js` draws the page; `api-live.js` talks to Supabase and `api-demo.js` runs the demo. Both expose the same methods, and the demo follows the database's rules and uses its sentences for events and assignments. `tests/calendar/events-page.test.mjs` runs the two side by side and fails when they differ.
 - `assets/calendar/charts.js` draws the Results charts: SVG line and column charts and bar lists, each with a hover and keyboard readout and a table view. Their colors are the `--viz-*` values in `calendar.css`, checked for color blindness and contrast.
 - `assets/calendar/sync-health.js` decides what each connected account's card on Results says: fine, needs a new sign-in, or not updating. It is on its own so the tests can check each case.
 - `supabase/functions/calendar-social/` is the Edge Function behind Results: `social.js` holds the sign-in and the nightly sync, and `index.ts` connects it to the database on Supabase.
-- `assets/calendar/data.js` lists the categories, programs, formats, platforms, statuses, committees, and upload limits. The database checks the same keys, so change both together. A comment above the platforms says how to bring Facebook back.
+- `assets/calendar/data.js` lists the categories, programs, formats, platforms, statuses, committees, upload limits, and what an event can ask the media committee for. The database checks the same keys, so change both together. A comment above the platforms says how to bring Facebook back.
 - `assets/calendar/calendar.css` gives the calendar the look of the original version the media team approved: a light palette with old gold, Cormorant Garamond for headings, and Outfit for everything else. The site's nav and footer keep their own look. It loads after `style.css`, styles only elements inside `.gc`, and turns off the site's page-in animation on this page so the side panel stays fixed to the screen.
 - `assets/calendar/vendor/supabase.js` is the Supabase client (supabase-js 2.117.2), kept in the repository so the page needs no build step.
-- Every page carries the Sign in button: `nav-signin` in the top menu and `mobile-signin` in the phone menu, both linking to `directory.html#signin`. The calendar is the Content Calendar item in the menu under the button and the Content calendar link at the foot of the phone menu, both linking to `calendar.html#signin` (on `calendar.html` itself they are written `#signin`). See Sign in, in the menu bar, under Making Updates. The social icons leave the top menu below 1340px wide on every page and stay in the phone menu.
+- Every page carries the Sign in button: `nav-signin` in the top menu and `mobile-signin` in the phone menu, both linking to `directory.html#signin`. The calendar is the Content Calendar item in the menu under the button and the Content calendar link at the foot of the phone menu, both linking to `calendar.html#signin` (on `calendar.html` itself they are written `#signin`). See Sign in, in the menu bar, under Making Updates. The social icons leave the top menu below 1280px wide on every page. The phone menu has them, from 1100px down.
 
-**Tests:** see the Tests section of [`supabase/README.md`](supabase/README.md). Run them after any change to the calendar.
+**Tests:** see the Tests section of [`supabase/README.md`](supabase/README.md). Run them after any change to the calendar. `tests/calendar/events.test.mjs` covers the database side of events, coverage, and assignments, `events-page.test.mjs` holds the page to it, and both browser tests walk through adding an event, asking for coverage, and assigning it.
 
 ---
 

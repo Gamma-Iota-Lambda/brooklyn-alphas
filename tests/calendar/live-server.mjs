@@ -30,7 +30,7 @@ const TYPES = {
 };
 const IDENT = /^[a-z_][a-z0-9_]*$/;
 const TABLES = new Set(['cal_posts', 'cal_requests', 'cal_members', 'cal_staff', 'dir_brothers', 'dir_messages', 'cal_social_accounts', 'cal_social_posts',
-  'cal_social_post_days', 'cal_social_account_days']);
+  'cal_social_post_days', 'cal_social_account_days', 'cal_events', 'cal_assignments']);
 // The School Daze photo drop's three codes, as the test database has them.
 export const DROP_UPLOAD_CODE = 'daze-2026-bk';
 export const DROP_REVIEW_CODE = 'organizers only review phrase';
@@ -40,8 +40,10 @@ const b64url = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
 // demo: serve the site with an empty config.js, so the page runs its demo and no database starts.
-export async function startLiveServer({ port = 5181, confirmEmail = false, demo = false } = {}) {
-  const h = demo ? null : await createDb({ postgrestTypes: true });
+// migrations: start the database on only these files from supabase/migrations, as a project that
+// has not run the later ones yet. migrate(file) then runs one, the way it is pasted into SQL Editor.
+export async function startLiveServer({ port = 5181, confirmEmail = false, demo = false, migrations = null } = {}) {
+  const h = demo ? null : await createDb({ postgrestTypes: true, migrations });
   const origin = `http://localhost:${port}`;
 
   // One database connection: run requests one at a time.
@@ -504,6 +506,7 @@ export async function startLiveServer({ port = 5181, confirmEmail = false, demo 
     // Waits for the Edge Function's background syncs.
     settle: async () => { while (background.length) await background.shift(); },
     sql: (q, params) => serial(() => h.sql(q, params)),
+    migrate: (file) => serial(() => h.migrate(file)),
     close: () => new Promise((resolve) => server.close(resolve))
   };
 }

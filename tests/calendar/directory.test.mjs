@@ -399,3 +399,118 @@ test('"#signin" and "#guest" from the site menu: both pages act on a change of h
   assert.match(dir, /if \(VIEWS\.includes\(v\) && v !== S\.view\) \{ S\.view = v; closeDrawer\(\);/, 'directory: "#guest" switches the view and closes an open drawer');
   assert.match(cal, /if \(location\.hash === '#signin'\) signinFromHash\(\);/, 'calendar: on arrival');
 });
+
+test('a click on the menu\'s own "#signin" link is acted on directly, so it adds nothing to the browser\'s history', () => {
+  // Through the address, every such click left one more Back press that did nothing. Arrivals from
+  // other pages still come through the address, which the test above covers.
+  const dir = siteFile('assets/directory/app.js');
+  const cal = siteFile('assets/calendar/app.js');
+  assert.match(dir, /if \(booted && e\.target\.closest\('a\[href="#signin"\]'\)\) \{ e\.preventDefault\(\); signinFromHash\(\); return; \}/, 'directory: once the page knows who is signed in');
+  assert.match(cal, /document\.addEventListener\('click', \(e\) => \{ if \(e\.target\.closest\('a\[href="#signin"\]'\)\) \{ e\.preventDefault\(\); signinFromHash\(\); \} \}\);/, 'calendar');
+  // The calendar starts listening in boot, after it knows who is signed in.
+  const boot = cal.slice(cal.indexOf('async function boot()'));
+  assert.ok(boot.indexOf('await refreshIdentity();') < boot.indexOf(`e.target.closest('a[href="#signin"]')`), 'calendar: after the identity is known');
+});
+
+test('a Brother who is signed in and asks for sign-in is told so and stays where he is', () => {
+  const dir = siteFile('assets/directory/app.js');
+  const fn = dir.slice(dir.indexOf('function signinFromHash()'));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  assert.match(body, /if \(signedIn\(\)\) \{ toast\('You are already signed in\.'\); return; \}/, 'a message and nothing else');
+  // It used to switch to the Directory tab and draw it again, which threw away anything typed.
+  assert.doesNotMatch(body, /S\.view = /, 'the view is left alone');
+  assert.doesNotMatch(body, /render\(\)|closeDrawer\(\)|viewToTop\(\)/, 'nothing is drawn again, closed or scrolled');
+});
+
+test('the plain directory address is the directory view, so Back from the visiting Brothers form leaves the form', () => {
+  const dir = siteFile('assets/directory/app.js');
+  // Only when the address had named the view on screen. A view the page chose by itself, such as
+  // My record right after sign-in, is not on the address and is not thrown away by this.
+  assert.match(dir, /function fromHash\(was\) \{\s*let v = \(location\.hash \|\| ''\)\.replace\('#', ''\);\s*if \(!v && was && was === S\.view\) v = 'directory';/, 'no "#..." at all reads as the directory');
+  assert.match(dir, /window\.addEventListener\('hashchange', \(e\) => \{ if \(booted\) fromHash\(\(new URL\(e\.oldURL\)\.hash \|\| ''\)\.replace\('#', ''\)\); \}\);/, 'the address before the change comes from the event');
+  // First load is untouched: the view starts as the directory, and the boot code passes no "was".
+  assert.match(dir, /view: VIEWS\.includes\(hashView\) \? hashView : 'directory',/);
+  assert.match(dir, /booted = true;\s*fromHash\(\);/);
+  assert.match(dir, /if \(VIEWS\.includes\(v\) && v !== S\.view\) \{/, 'only a change of view draws the page again');
+});
+
+test('after a visiting Brother sends the form, focus goes to the thank-you heading', () => {
+  const dir = siteFile('assets/directory/app.js');
+  assert.match(dir, /<h2 tabindex="-1">Thank you, /, 'the heading can take focus');
+  const sent = dir.slice(dir.indexOf('S.guest.done = res;'));
+  const lines = sent.slice(0, sent.indexOf('return true;'));
+  assert.match(lines, /renderGuest\(\);[\s\S]*const thanks = \$\('\.thanks h2', el\.view\);\s*if \(thanks\) \{ thanks\.focus\(\{ preventScroll: true \}\); thanksIntoView\(thanks\); \}/, 'drawn, focused, then brought on screen');
+  assert.doesNotMatch(lines, /window\.scrollTo\(\{ top: 0/, 'not the top of the page, which hides it on a small phone');
+});
+
+test('the thank-you is brought on screen by one scroll that does not depend on where the page is', () => {
+  // Enter pressed the instant focus reaches the Send button catches the page partway through a
+  // smooth scroll down to that button. A scroll made only "if the page is below the view" or "if
+  // the heading is below the screen" is then skipped, and the page carries on past the thank-you.
+  const dir = siteFile('assets/directory/app.js');
+  const from = dir.slice(dir.indexOf('function thanksIntoView(heading) {'));
+  const body = from.slice(0, from.indexOf('\n}\n'));
+  assert.ok(body.length > 200, 'thanksIntoView is there');
+  assert.match(body, /let target = Math\.min\(viewTop\(\), lowest\);/, 'the top of the view, or as far down as the page now goes');
+  assert.match(body, /const top = box\.top \+ window\.scrollY - target;/, 'where the heading will be, not where it is');
+  assert.match(body, /if \(top < navHeight\(\) \|\| top \+ box\.height > window\.innerHeight\) target = /, 'the heading has to end up between the menu bar and the bottom of the screen');
+  assert.match(body, /\n  window\.scrollTo\(\{ top: target, behavior: 'auto' \}\);$/, 'the scroll is always made: nothing stands in front of it');
+  assert.doesNotMatch(body, /behavior: 'instant'/, 'a jump lets the scroll already on its way add a step after it');
+  // The other views keep the old rule: only a reader who had scrolled past the top is brought back.
+  assert.match(dir, /function viewToTop\(\) \{\s*const target = viewTop\(\);\s*if \(window\.scrollY > target\) window\.scrollTo\(\{ top: target, behavior: 'auto' \}\);\s*\}/);
+});
+
+test('what a visiting Brother has typed is kept while he is away from the form, in the page\'s memory only', () => {
+  const dir = siteFile('assets/directory/app.js');
+  assert.match(dir, /guest: \{ done: null, typed: \{\} \},/, 'starts empty on every load');
+  // Kept field by field as he types, from the visiting Brothers form and no other.
+  const from = dir.slice(dir.indexOf('function keepGuest(e) {'));
+  const keep = from.slice(0, from.indexOf('\n}\n'));
+  assert.match(keep, /if \(!field\.id \|\| !field\.closest \|\| !field\.closest\('#gc-form\[data-kind="guest"\]'\)\) return;\s*S\.guest\.typed\[field\.id\] = field\.type === 'checkbox' \? field\.checked : field\.value;$/);
+  assert.match(dir, /document\.addEventListener\('input', \(e\) => \{[^}]*\}[^}]*\}\s*keepGuest\(e\);\s*\}\);/, 'on every keystroke');
+  assert.match(dir, /document\.addEventListener\('change', \(e\) => \{ if \(e\.target\.id === 'gc-import'\) readImport\(e\.target\.files\[0\]\); else keepGuest\(e\); \}\);/, 'and on a change the browser makes itself');
+  // Put back whenever the form is drawn again: after Back and Forward, and after another tab.
+  const drawn = dir.slice(dir.indexOf('function renderGuest() {'));
+  const draw = drawn.slice(0, drawn.indexOf('\n}\n'));
+  const back = draw.match(/for \(const \[id, value\] of Object\.entries\(G\.typed\)\) \{\s*const field = document\.getElementById\(id\);\s*if \(!field \|\| !el\.view\.contains\(field\)\) continue;\s*if \(field\.type === 'checkbox'\) field\.checked = value; else field\.value = value;\s*\}$/);
+  assert.ok(back, 'the last thing renderGuest does to the form');
+  // Gone once the form is sent, so "Add another brother" starts with an empty form.
+  assert.match(dir, /S\.guest\.done = res;\s*S\.guest\.typed = \{\};\s*renderGuest\(\);/);
+  // These are personal details and the form is used on shared devices. Nothing of them may be
+  // written where the next person could find it: the page stores one thing, the name used to
+  // sign in, and nothing else reaches storage, a cookie or the address.
+  assert.doesNotMatch(keep + back[0], /store\.|Storage|cookie|location|history/);
+  assert.deepEqual(dir.match(/store\.set\([^)]*\)/g), ["store.set('last-name', name)", "store.set('last-name', name)"]);
+  assert.equal(dir.split('localStorage').length - 1, 2, 'localStorage is touched only inside "store"');
+  assert.doesNotMatch(dir, /sessionStorage|document\.cookie/);
+  assert.doesNotMatch(dir, /S\.guest\.typed[^;\n]*(?:location|history|JSON\.stringify)/);
+});
+
+test('the page keeps its top padding when the bar slims down on a scrolled phone', () => {
+  // The bar is 35px shorter once a phone page has scrolled. A page whose own top padding followed
+  // it got shorter too, scrolled back, and set the bar growing and shrinking without end.
+  const css = siteFile('assets/calendar/calendar.css');
+  assert.match(css, /\.gc-main \{[^}]*padding-top: var\(--nav-top, var\(--nav-h, 88px\)\);/, 'the page frame uses the bar\'s height at the top of the page');
+  assert.match(css, /\.gc \.bar \{ position: sticky; top: var\(--nav-h, 88px\);/, 'the toolbar still sticks under the bar as it is now');
+  for (const name of ['directory', 'calendar']) {
+    const app = siteFile(`assets/${name}/app.js`);
+    const fn = app.slice(app.indexOf('function watchNav()'));
+    const body = fn.slice(0, fn.indexOf('\n}\n'));
+    assert.match(body, /document\.documentElement\.style\.setProperty\('--nav-h', h\);/, `${name}: --nav-h follows the bar`);
+    assert.match(body, /if \(!nav\.classList\.contains\('scrolled'\)\) document\.documentElement\.style\.setProperty\('--nav-top', h\);/, `${name}: --nav-top only while the bar is at full height`);
+  }
+});
+
+test('on a phone the visiting Brothers form comes up under the slim bar, and the back-to-top button keeps off forms', () => {
+  const dir = siteFile('assets/directory/app.js');
+  const fn = dir.slice(dir.indexOf('function formIntoView('));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  // The bar is at full height when the scroll starts and slim when it ends. style.css names the
+  // room to leave for the slim bar, and the page reads it from there.
+  assert.match(body, /const room = parseFloat\(getComputedStyle\(document\.documentElement\)\.scrollPaddingTop\) \|\| navHeight\(\);/);
+  assert.match(body, /const target = tabBar\(\)\.getBoundingClientRect\(\)\.top \+ window\.scrollY - room;/);
+  assert.match(siteFile('style.css'), /@media \(max-width: 900px\) \{[^}]*html \{ scroll-padding-top: 4\.5rem; \}/, 'style.css: the room for the slim bar');
+  // The button floats over the bottom right corner, where a phone form's fields end.
+  assert.match(siteFile('assets/directory/directory.css'), /@media \(max-width: 900px\) \{ body:has\(#gc-view #gc-form\) \.back-to-top \{ display: none; \} \}/);
+  assert.match(siteFile('directory.html'), /<button id="back-to-top" class="back-to-top"/, 'the button the rule hides');
+});

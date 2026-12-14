@@ -1,9 +1,9 @@
 # Content calendar: Supabase setup
 
-`calendar.html` (www.gil1906.org/calendar) is the media team's content calendar for the 2026-2027 fraternal year. Brothers see what's coming up there, and committee chairs request posts. It runs in one of two modes:
+`calendar.html` (www.gil1906.org/calendar) is the media team's content calendar for the 2026-2027 fraternal year. Brothers see what's coming up there, committee chairs request posts and add their committee's events, and the media team assigns the work. It runs in one of two modes:
 
-- **Demo**, while `assets/calendar/config.js` is empty. The page uses sample data saved only in each visitor's browser, with a switch to view it as the media team, a committee chair, a brother, or a visitor. Files attached in the demo stay in that browser tab. Safe to merge and preview.
-- **Live**, once `config.js` has a Supabase project's address and key. Posts, requests, and request files live in that project, and everyone sees the same calendar.
+- **Demo**, while `assets/calendar/config.js` is empty. The page uses sample data saved only in each visitor's browser, with a switch to view it as the media team, a committee chair, a Brother on the media committee, a brother, or a visitor. Files attached in the demo stay in that browser tab. Safe to merge and preview.
+- **Live**, once `config.js` has a Supabase project's address and key. Posts, events, assignments, requests, and request files live in that project, and everyone sees the same calendar.
 
 The live project is **GIL Content Calendar** in the Gamma Iota Lambda organization on Supabase (East US, reference `uqfoifrpyysqjvwtkgia`).
 
@@ -25,6 +25,7 @@ This folder holds everything the live mode needs:
 | `migrations/20261118000300_photo_drop_review_order.sql` | Photo drop: Approve and Reject apply to waiting photos only, Delete takes only rejected ones, and a send that was cut off stops holding up its photo after 2 minutes |
 | `migrations/20261118000400_photo_drop_video.sql` | Photo drop: the party committee adds videos to the slideshow from the review page. Each row says whether it is a photo or a video, the videos get limits of their own, and the bucket takes MP4 and MOV files |
 | `migrations/20261120000100_photo_drop_large_videos.sql` | Photo drop: a video can be larger than 2 GB. The column that keeps a file's size becomes a bigint, and the two functions that stopped the limit at 2 GB take the setting at its word. It changes no limit by itself |
+| `migrations/20261213000100_calendar_events.sql` | Events on the calendar, whether each needs the media committee to shoot it, who is on the media committee, assigning posts and events, and the emails that go with them |
 | `seed.sql` | The 128 planned posts for October 2026 to August 2027 |
 | `setup/1-codes.sql` | Sets the chapter code and the media code |
 | `setup/2-request-emails.sql` | Saves the Resend API key that request emails and directory greetings use |
@@ -36,9 +37,10 @@ This folder holds everything the live mode needs:
 ## Who can do what
 
 - **Visitors** see a sign-in prompt and nothing else.
-- **Brothers** sign in once with the chapter code, their name, and a PIN of 4 to 6 digits. They view the whole calendar, including captions and notes. On another phone or computer they sign in with their name and PIN. A name stays signed in on one device at a time.
-- **Committee chairs** are brothers the media team has marked as chairs. They sign in the same way. They also see the request queue, send post requests with photos, videos, or PDFs attached, and edit their own requests until the media team reviews them. Every request comes from a chair.
-- **The media team** signs in with an email and password, then enters the media code once. They add and edit posts, review requests, open request files, choose the chairs, reset PINs, and remove brothers.
+- **Brothers** sign in once with the chapter code, their name, and a PIN of 4 to 6 digits. They view the whole calendar, including captions and notes, every event, and who is assigned to each post and event. On another phone or computer they sign in with their name and PIN. A name stays signed in on one device at a time.
+- **Committee chairs** are brothers the media team has marked as chairs. They sign in the same way. They also see the request queue, send post requests with photos, videos, or PDFs attached, and edit their own requests until the media team reviews them. Every request comes from a chair. Chairs also add events, and change or remove the events they added.
+- **The media committee** is the media team plus the Brothers the media team marks in Manage access. A marked Brother keeps signing in with his name and PIN. Posts and event coverage can be assigned to him, he sees what is assigned to him and which events still need coverage, and he gets no media team powers.
+- **The media team** signs in with an email and password, then enters the media code once. They add and edit posts, add and change any event, review requests, open request files, choose the chairs and the media committee, assign posts and event coverage, reset PINs, and remove brothers.
 
 The database enforces all of this, down to who can open each file. The page only shows what the database allows.
 
@@ -71,6 +73,32 @@ Later:
 - **New key or sender:** run `setup/2-request-emails.sql` again. A sender other than `calendar@mail.gil1906.org` goes in as a second value, and Resend has to have verified its domain.
 - **Turn the emails off:** run `delete from cal_private.config where key = 'email_from';`. Running `setup/2-request-emails.sql` again turns them back on.
 - **Who gets them:** the media team list in Manage access. Adding or removing someone from the media team changes the emails too.
+
+## Events, coverage, and assignments
+
+The fifteenth migration, `migrations/20261213000100_calendar_events.sql`, adds all of this. A project that went live before it runs it once; the steps are below.
+
+- **Events.** An event is something the chapter is doing: a date, a start and end time and a place when they are known, the committee, details, and a link. Committee chairs and the media team add events with Add event, and an event shows on the calendar right away, with no review. It sits on the month grid, the day list, and the Agenda beside the posts, marked with a diamond in place of a category dot. An event is not a post: to get something posted, a chair still sends a request.
+- **Who changes them.** A chair changes and deletes the events he added. The media team changes and deletes any event. A chair's event starts today or later, and he can have 40 upcoming events on the calendar at a time. No event can be dated before 2000 or more than five years from today.
+- **Coverage.** Whoever adds an event can tick "We need the media committee to shoot this event", choose photos, video, or both, and say what to capture. An upcoming event shows Needs coverage until someone is assigned to it, then Covered. An event that is over no longer says it needs coverage: it shows Covered if someone had it, and nothing otherwise. The Needs coverage list, beside the filters for the media committee and on the media team's Desk, shows the upcoming events still waiting.
+- **Assignments.** In a post's or an event's panel, the media team picks a person, adds a short note if it wants, and chooses Assign. The people it can pick are the media team's own logins and the Brothers on the media committee. More than one person can be on the same post or event. Everyone who is signed in sees who has what. Assigned to me, beside the filters, lists what a person has, and the same list sits in the side panel.
+- **In the database.** Events are in `cal_events` and assignments in `cal_assignments`. Everyone who is signed in reads both. No one writes to either table directly, the media team included: every change goes through a function that checks who is asking (`cal_save_event`, `cal_delete_event`, `cal_set_media`, `cal_assign`, `cal_unassign`). An event and an assignment point at a Brother's sign-in record, which stays when he changes phones, and the names are copied onto the rows, so they still read right after he is removed.
+
+Three emails go with it. They use the same Resend key and sender as request emails, so they are off until `setup/2-request-emails.sql` has run, and an email that fails never stops the save.
+
+- **Coverage needed** goes to everyone with a media team login when an event is added that needs coverage, or when a change to an event asks for it. It goes out at most once in 24 hours for each event, so turning coverage off and on again the same day sends nothing new, and it never goes out for an event whose date has passed. An event saved with coverage on a date that had passed asks once its date is changed to a day still to come. The time is recorded when the event asks, whether or not an email could go out, so asking again inside 24 hours sends nothing. It gives the event, when and where it is, what is needed, the notes, and a link to the Agenda. A media team member who adds the event himself isn't emailed about it.
+- **Assigned to you** goes to the person a post or an event is assigned to, when the calendar knows his address. For a media team login that is the login's email. For a Brother it is the email on his Brother directory record, and only when that record is linked to his sign-in (he claimed it under My record, or the media team linked it under Manage). With no address he is assigned all the same, the page says "No email on file, so let him know", and Manage access shows "no email on file" beside him. No one is emailed about what he assigns to himself.
+- **Changed** and **Cancelled** go to the people assigned to an event when its date, time, or place changes, or when it comes off the calendar. The person who made the change isn't emailed, and an event whose date has passed sends nothing.
+
+Notes and details can run over several lines. In an email every line after the first starts with two spaces, so nothing a person typed can pass for one of the email's own lines.
+
+Setup, once, on a project that is already live:
+
+1. **Run the SQL.** In SQL Editor, run `migrations/20261213000100_calendar_events.sql` in a new query. It only adds: every post, request, Brother, code, and setting stays as it was.
+2. **Mark the media committee.** No one is on it until the media team says so, and a Brother who chose Media as his committee at sign-in is not on it by that alone. In Manage access, choose Add to media committee beside each Brother who shoots or designs for the chapter.
+3. **Check it.** Add a test event that needs photos, check that it shows Needs coverage and that the rest of the media team got the email, assign it, then delete it.
+
+The page and the migration can go out in either order. Until the migration has run, the page shows posts and requests as before and leaves out everything about events and assignments. The first time it loads after the migration, they appear.
 
 ## Instagram and Threads results
 
@@ -226,15 +254,16 @@ Plan on about 30 minutes.
    4. `migrations/20261018000100_social_results.sql`
    5. `migrations/20261030000100_brother_directory.sql`
    6. `migrations/20261114000100_social_sync_health.sql`
-   7. `seed.sql`
-   8. `setup/1-codes.sql`, after replacing both placeholder phrases with your own. The chapter code is for every brother, so make it easy to say out loud. The media code is for the media team only, so make it a long phrase.
+   7. `migrations/20261213000100_calendar_events.sql`
+   8. `seed.sql`
+   9. `setup/1-codes.sql`, after replacing both placeholder phrases with your own. The chapter code is for every brother, so make it easy to say out loud. The media code is for the media team only, so make it a long phrase.
 
-   A project that already ran some of these runs only the migrations it hasn't, in order. Posts, requests, brothers, and codes all stay. After the second migration, brothers start as viewers, so mark the chairs in Manage access. Request emails also need `setup/2-request-emails.sql`; see Request emails above. Results also need the Edge Function and its secrets; see Instagram and Threads results above. The School Daze photo drop has its own two migrations, setup file, and Edge Function; see Photo drop above.
+   A project that already ran some of these runs only the migrations it hasn't, in order. Posts, requests, brothers, and codes all stay. After the second migration, brothers start as viewers, so mark the chairs in Manage access. After the events migration, no one is on the media committee, so mark its Brothers in Manage access too; see Events, coverage, and assignments above. Request emails also need `setup/2-request-emails.sql`; see Request emails above. Results also need the Edge Function and its secrets; see Instagram and Threads results above. The School Daze photo drop has its own two migrations, setup file, and Edge Function; see Photo drop above.
 3. **Turn on brother sign-in.** Under Authentication, open Sign In / Providers and turn on **Allow anonymous sign-ins**. Brothers don't create accounts; the chapter code and their PIN are their sign-in. Supabase allows 30 of these sign-ins per hour from one internet connection. Before a chapter meeting where many brothers sign in on the same Wi-Fi, raise that under Authentication, then Rate Limits.
 4. **Make media team logins simple.** In the same Sign In / Providers section, open Email and turn off **Confirm email**. The media code already decides who joins the media team. (If you keep confirmation on, set the Site URL under Authentication, then URL Configuration, to `https://www.gil1906.org/calendar.html`, so the confirmation link brings people back to the calendar.)
 5. **Connect the page.** Open the Connect button at the top of the project, or Project Settings, then API Keys. Copy the **Project URL** and the **publishable key** (it starts with `sb_publishable_`; the legacy `anon` key also works) into `assets/calendar/config.js`. Both are meant to be public. Never put a secret or `service_role` key in the page. Commit the change on a branch, open a pull request, and merge it; Vercel deploys in a minute or two.
 6. **Sign in as the media team.** Open www.gil1906.org/calendar, choose Sign in, then Media team. Enter your email and a password of at least 8 characters, choose Create login, then enter your name and the media code. Each media team member does the same.
-7. **Set up one chair and test.** Give a committee chair the chapter code. He chooses Sign in, then First time here, and sees the calendar. In Manage access, choose Make chair beside his name and pick his committee. Request a post appears for him the next time he opens the page, or within two minutes. Have him send a test request with a photo attached. Open it from Requests, check that the photo opens, and approve it. Check that the post shows on the calendar, then delete the test post, and the test photo under Storage.
+7. **Set up one chair and test.** Give a committee chair the chapter code. He chooses Sign in, then First time here, and sees the calendar. In Manage access, choose Make chair beside his name and pick his committee. Request a post appears for him the next time he opens the page, or within two minutes. Have him send a test request with a photo attached. Open it from Requests, check that the photo opens, and approve it. Check that the post shows on the calendar, then delete the test post, and the test photo under Storage. Have him add a test event that needs photos as well, check that it shows Needs coverage, and delete it.
 
 Then share the link and the chapter code with the chapter. As each committee chair signs in, mark him as a chair in Manage access.
 
@@ -242,19 +271,21 @@ Then share the link and the chapter code with the chapter. As each committee cha
 
 - **New chair:** Manage access, then Make chair beside his name, and pick the committee he chairs. He signs in once first, so his name is on the list.
 - **A chair steps down:** Manage access, then Make viewer. He keeps viewing the calendar, and his past requests stay.
+- **New media committee member:** Manage access, then Add to media committee beside his name. He signs in once first, so his name is on the list. Posts and event coverage can then be assigned to him. A Brother can be a chair and on the media committee at once. For the emails to reach him, his Brother directory record needs his email address and has to be linked to his sign-in.
+- **Someone leaves the media committee:** Manage access, then Remove from media committee. Nothing new can be assigned to him. What he already has stays his, so take it back from each post or event with Remove beside his name, or leave it.
 - **Forgotten PIN:** Manage access, then Reset PIN beside his name. Tell him the new PIN privately.
 - **Five wrong PINs** lock a name for 10 minutes. A PIN reset unlocks it right away.
 - **New chapter code:** Manage access, then Change code. Brothers already signed in stay signed in.
 - **New media code:** run `setup/1-codes.sql` again with just the media line and a new phrase.
-- **Removing a brother:** Manage access, then Remove. His requests and their files stay, with his name on them.
-- **Removing someone from the media team:** in SQL Editor, run `delete from public.cal_staff where display_name = 'Their Name';`
-- **A simple backup:** in Agenda, turn on Show earlier posts and download the spreadsheet. Request files stay in Storage, where you can download any you want to keep.
+- **Removing a brother:** Manage access, then Remove. His requests and their files stay, with his name on them, and so do the events he added. Anything assigned to him comes off.
+- **Removing someone from the media team:** in SQL Editor, run `delete from public.cal_staff where display_name = 'Their Name';` Anything assigned to him comes off, and the events he added stay.
+- **A simple backup:** in Agenda, turn on Show earlier posts and events and download the spreadsheet. It lists the posts and the events, with who is assigned to each. Request files stay in Storage, where you can download any you want to keep.
 - **Free plan pauses:** Supabase pauses a free project after a week with no activity, which can happen over the summer. Restore it from the Supabase dashboard; nothing is lost. The Pro plan never pauses.
 - **Facebook:** the platform list leaves Facebook out while the chapter has no access to it. To bring it back, add `{ key: 'facebook', label: 'Facebook' }` to `PLATFORMS` in `assets/calendar/data.js`. The database already accepts it.
 
 ## Changing the database later
 
-Once a migration has run on the live project, leave that file alone. Put any change in a new file in `migrations/` with a later timestamp, run it in SQL Editor, and add tests for it. The page's lists of categories, formats, platforms, and statuses live in `assets/calendar/data.js`, and the database checks the same keys, so change both together. The same goes for the upload limits: `FILES` in `data.js` and the bucket settings at the end of the second migration.
+Once a migration has run on the live project, leave that file alone. Put any change in a new file in `migrations/` with a later timestamp, run it in SQL Editor, and add tests for it. The page's lists of categories, formats, platforms, statuses, and what an event can ask the media committee for (photos, video) live in `assets/calendar/data.js`, and the database checks the same keys, so change both together. The same goes for the upload limits: `FILES` in `data.js` and the bucket settings at the end of the second migration.
 
 ## Tests
 
@@ -263,12 +294,14 @@ From the repository root:
 ```bash
 npm install --no-save @electric-sql/pglite@0.5.8 playwright@1.56.0
 npx playwright install chromium        # once
-node --test "tests/calendar/*.test.mjs"  # 118 tests: access rules, sign-in, chairs, requests, files, review, upgrading, emails, results, the Edge Functions, the Results account states, the directory, the photo drop, and the site's menus
+node --test "tests/calendar/*.test.mjs"  # 192 tests: access rules, sign-in, chairs, requests, files, review, upgrading, emails, events, coverage, assignments, results, the Edge Functions, the Results account states, the directory, the photo drop, and the site's menus
 node tests/calendar/demo-smoke.mjs     # the demo in a real browser, at desktop and phone widths
-node tests/calendar/live-smoke.mjs     # live mode against a local stand-in for Supabase
+node tests/calendar/live-smoke.mjs     # live mode against a local stand-in for Supabase, before and after the events migration
 node tests/calendar/photo-drop-smoke.mjs  # the School Daze photo drop: a guest, an organizer, the slideshow, and a video from the committee
 ```
 
-The database tests run the real migrations and seed in PGlite, Postgres compiled to WebAssembly, with a small stand-in for Supabase's sign-in, storage, Vault, pg_net, and pg_cron. The pg_net stand-in records each request instead of sending it. The Edge Function tests run `functions/calendar-social/social.js` in Node against the same database, with Instagram and Threads simulated by `tests/calendar/meta-sim.mjs`: sign-in, token renewal, the nightly sync, expired and rate-limited tokens, Meta refusing every request, and what the media team sees when something goes wrong. The live browser test runs the same database behind a local imitation of Supabase's Data API, sign-in, and file storage. It walks through a visitor, the media team, a brother who becomes a chair and sends files, and a brother on two devices. Then the media team connects Instagram and Threads through the real Edge Function, matches a post by hand, refreshes, sees Not updating while Meta refuses requests and Connected again once it stops, and disconnects. Add `SCREENSHOTS=some-folder` to either browser test to save screenshots.
+The database tests run the real migrations and seed in PGlite, Postgres compiled to WebAssembly, with a small stand-in for Supabase's sign-in, storage, Vault, pg_net, and pg_cron. The pg_net stand-in records each request instead of sending it. The Edge Function tests run `functions/calendar-social/social.js` in Node against the same database, with Instagram and Threads simulated by `tests/calendar/meta-sim.mjs`: sign-in, token renewal, the nightly sync, expired and rate-limited tokens, Meta refusing every request, and what the media team sees when something goes wrong. The live browser test runs the same database behind a local imitation of Supabase's Data API, sign-in, and file storage. It starts on a database that has not run the events migration, because the page can go out before it: posts work and nothing about events shows. Then the migration runs, and the test walks through a visitor, the media team adding an event that needs coverage, a Brother who sees it and whose writes the database refuses, the same Brother as a chair who sends files and adds his committee's event, the media team putting him on the media committee and assigning him an event and a post, what he finds under Assigned to me, a Brother on two devices, and his removal, which keeps his event and takes his assignments off. Then the media team connects Instagram and Threads through the real Edge Function, matches a post by hand, refreshes, sees Not updating while Meta refuses requests and Connected again once it stops, and disconnects. Add `SCREENSHOTS=some-folder` to either browser test to save screenshots.
+
+Events, coverage, and assignments have two test files. `events.test.mjs` runs the events migration on a calendar already in use and checks that nothing that was there changes, then every rule and refusal, who reads and writes what, and each email line by line. `events-page.test.mjs` runs the page's two back ends side by side in Node, the demo and live mode against the real database: the same event and assignment read the same from both, each refuses the same things in the same words, both offer the page the same methods, and `COVERAGE` in `data.js` matches what the database accepts. A rule changed on one side only fails there.
 
 The photo drop's tests work the same way. `photo-drop.test.mjs` runs its four migrations in PGlite: the three codes, every reason a photo is refused and the order they come in, a photo sent twice, the limits, closing by the switch and by the clock, review, the slideshow's list, the committee's videos (their checks, their own limits, and that they never take a guest's place), and that no API role gets near any of it. `photo-drop-function.test.mjs` runs `functions/photo-drop/drop.js` in Node against the same database, with Storage simulated by `tests/calendar/storage-sim.mjs`: a full send, each refusal, a repeat, a Storage failure partway, the review actions, deleting and the sweep for leftover files, the slideshow's list, a video's three steps and each way they can fail or cross, a video sent in pieces as a resumable upload, the function deployed before or after the videos' migration, reading every upload to its end, and what never reaches the log. `photo-drop-smoke.mjs` is the browser test for the three School Daze pages, against the same local stand-in as the live test: a guest sends photos from a phone, an organizer reviews them, the slideshow plays the approved one and picks up another at its next check, an organizer adds a video that a second slideshow plays in real time, and closing and both kinds of deleting leave nothing behind. It doesn't cover the slideshow on a slow or failing connection.

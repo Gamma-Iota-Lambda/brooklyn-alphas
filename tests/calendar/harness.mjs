@@ -254,6 +254,14 @@ export class Harness {
     return bro;
   }
 
+  // A media committee member: a Brother the media team has marked, so posts and events can be
+  // assigned to him. He signs in like any Brother and has no media team powers.
+  async mediaBrother(name, committee = 'Media', pin = '1906') {
+    const bro = await this.member(name, pin, committee);
+    await this.sql('update public.cal_members set media = true where id = $1', [bro.memberId]);
+    return bro;
+  }
+
   // Adds a file record to the calendar-files bucket as the given person, the way Supabase Storage
   // does on upload, so the storage policies decide.
   async upload(who, path) {

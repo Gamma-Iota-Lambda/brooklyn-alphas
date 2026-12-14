@@ -203,7 +203,8 @@ body {
 }
 .nav-signin:hover,
 .nav-account:hover .nav-signin,
-.nav-account:focus-within .nav-signin { border-color: var(--gold); color: var(--gold-bright); }
+.nav-account:focus-within .nav-signin,
+.nav-account.open .nav-signin { border-color: var(--gold); color: var(--gold-bright); }
 
 /* ─── NAV SOCIAL ICONS ─── */
 .nav-social {
@@ -248,14 +249,6 @@ body {
   margin: 0;
   transition: opacity 0.25s, visibility 0.25s;
 }
-.nav-dropdown-menu::before {
-  content: '';
-  position: absolute;
-  top: -12px;
-  left: 0;
-  right: 0;
-  height: 12px;
-}
 .nav-dropdown-menu li { list-style: none; }
 .nav-dropdown-menu li a {
   display: block;
@@ -277,9 +270,14 @@ body {
 }
 /* The ring sits inside a menu row, where there is room for it. */
 #main-nav .nav-dropdown-menu li a:focus-visible { outline-offset: -3px; }
-/* A menu opens under the pointer, and for the keyboard when focus is on its link or inside it. */
-.nav-dropdown:hover .nav-dropdown-menu,
-.nav-dropdown:focus-within .nav-dropdown-menu {
+/* A menu opens under the pointer, and for the keyboard when focus is on its link or inside it.
+   A touch screen has no pointer to hover with: there the first tap on the label opens the menu
+   (each page's script adds "open") and the second tap follows the link.
+   Escape closes a menu whatever holds it open. The script takes "open" off and marks the
+   dropdown "shut" until focus leaves it, and "shut-hover" until the pointer leaves it. */
+.nav-dropdown:hover:not(.shut-hover) .nav-dropdown-menu,
+.nav-dropdown:focus-within:not(.shut) .nav-dropdown-menu,
+.nav-dropdown.open .nav-dropdown-menu {
   visibility: visible;
   opacity: 1;
   pointer-events: auto;
@@ -288,11 +286,17 @@ body {
    (Meetings on the home page, Sign in on the directory) that would hold the menu open after
    the pointer has left, so only focus that came from the keyboard keeps a menu open. */
 @supports selector(:has(a)) {
-  .nav-dropdown:focus-within:not(:hover):not(:has(:focus-visible)) .nav-dropdown-menu {
+  .nav-dropdown:focus-within:not(:hover):not(.open):not(:has(:focus-visible)) .nav-dropdown-menu {
     visibility: hidden;
     opacity: 0;
     pointer-events: none;
   }
+}
+/* A menu that Escape shut goes at once. While it faded its rows could still take focus, so a Tab
+   pressed right after Escape landed on one and lost focus when the menu was gone. */
+.nav-dropdown.shut:not(.open) .nav-dropdown-menu,
+.nav-dropdown.shut-hover:not(.open) .nav-dropdown-menu {
+  transition-duration: 0s;
 }
 /* The Sign in menu hangs from the right edge of its button, so it cannot leave the screen. */
 .nav-account-menu {
@@ -300,6 +304,36 @@ body {
   left: auto;
   right: 0;
   transform: none;
+}
+/* It hangs 6px under its button, and two invisible strips carry a pointer from the button to the
+   menu without the menu closing. They are there only where a pointer hovers. A finger does not
+   travel, so a menu that a tap opened has none, and a touch screen gives a tap that lands close
+   to a strip to the strip: with them there, a tap low on a social icon would only close the menu. */
+@media (hover: hover) {
+  /* The first strip fills the 6px gap. The other menus touch their labels and need none; a strip
+     there would lie over the label and take its clicks. */
+  .nav-account-menu::before {
+    content: '';
+    position: absolute;
+    top: -6px;
+    left: 0;
+    right: 0;
+    height: 6px;
+  }
+  /* The menu is wider than its button and its rows start well to the button's left. A pointer on
+     its way to the start of a row can leave the button low on its left side, so while the pointer
+     is on the control a second strip lies beside the button's last 6px. It is never over the
+     button itself. It is as wide as the gap before the social icons and stops at them, so it
+     takes no click meant for an icon. Under 1280px the icons are gone and it is longer (see the
+     steps under RESPONSIVE). */
+  .nav-account:hover::after {
+    content: '';
+    position: absolute;
+    right: 100%;
+    bottom: 0;
+    width: 0.75rem;
+    height: 6px;
+  }
 }
 
 /* ─── HERO ─── */
@@ -1558,6 +1592,13 @@ footer {
   .mobile-menu-more { gap: 0 0.7rem; }
   .mobile-menu-more a { font-size: 0.85rem; letter-spacing: 0.02em; }
 }
+/* A phone held sideways is too short for a pinned foot: it would leave room for one link. There
+   the whole menu scrolls as one, under its head, and the foot comes after the last link. */
+@media (max-height: 480px) and (orientation: landscape) {
+  .nav-mobile-menu { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  .mobile-menu-head { position: sticky; top: 0; z-index: 1; background: var(--black); }
+  .mobile-menu-links { flex: none; overflow: visible; }
+}
 /* Phones keep :hover stuck on whatever was last tapped, so hover colors only apply where
    there is a real pointer. */
 @media (hover: hover) {
@@ -1571,36 +1612,44 @@ footer {
 /* The menu bar gives parts up in steps as the screen narrows, the same on every page:
      under 1560px       "Programs & Initiatives" reads "Programs"
      under 1440px       the logo's second line reads "The Brooklyn Alphas" only
-     under 1340px       the social icons leave the bar (they stay in the phone menu)
-     under 1200px       the bar's side padding and its two buttons tighten
+     under 1340px       the bar's side padding and its two buttons tighten
+     under 1280px       the social icons leave the bar (the phone menu has them, from 1100px down)
+     under 1200px       Sign in moves a little closer to the links
      1100px and under   the links give way to the menu button; Sign in and RSVP Meeting stay,
                         and the logo's second line is whole again
      900px and under    crest, name and menu button only
      under 430px        the logo's second line is short again
    Each step is set where the next thing would no longer fit with about 1.5rem between the
    links. A step counts the scrollbar as part of the screen but the bar does not get that
-   room, so every step leaves at least 17px to spare. */
-@media (max-width: 1559px) {
+   room, so every step leaves at least 17px to spare.
+   The steps from 1560px down to 1100px are written in em: the width in px divided by 16. For
+   most readers that is the same thing. A reader whose browser text is set larger gets each
+   step sooner, because the bar's text has grown and needs the room. Keep them in em. */
+@media (max-width: 97.4375em) {
   .nav-wide { display: none; }
   .nav-logo { margin-right: 2rem; }
   /* the seven labels, with "Programs" short, plus six gaps of 2rem */
   .nav-links { max-width: 38.45rem; }
   .nav-social { margin-left: 1.5rem; }
 }
-@media (max-width: 1439px) {
+@media (max-width: 89.9375em) {
   .nav-logo-est { display: none; }
 }
-@media (max-width: 1339px) {
-  .nav-social { display: none; }
-  .nav-account { margin-left: 2rem; }
-}
-@media (max-width: 1199px) {
+@media (max-width: 83.6875em) {
   #main-nav { padding: 0.5rem 1.25rem; }
-  .nav-account { margin-left: 1.5rem; }
   .nav-signin { padding: calc(0.6rem - 1px) 0.8rem; }
   .nav-cta { padding: 0.6rem 1rem; }
 }
-@media (max-width: 1100px) {
+@media (max-width: 79.9375em) {
+  .nav-social { display: none; }
+  .nav-account { margin-left: 2rem; }
+  /* With the icons gone, the strip beside the Sign in button has room to be longer. */
+  .nav-account:hover::after { width: 9rem; }
+}
+@media (max-width: 74.9375em) {
+  .nav-account { margin-left: 1.5rem; }
+}
+@media (max-width: 68.75em) {
   .nav-links { display: none; }
   .nav-hamburger { display: flex; margin-left: 0.75rem; }
   .nav-account { margin-left: auto; }
@@ -2039,6 +2088,7 @@ html.fd-pop-open { overflow: hidden; scrollbar-gutter: stable; }
   font-size: clamp(1.5rem, 2.6vw, 2rem);
   line-height: 1.2;
   color: var(--white);
+  text-wrap: balance;
 }
 .brothers-card-text {
   max-width: 34rem;
