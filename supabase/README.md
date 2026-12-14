@@ -294,7 +294,7 @@ From the repository root:
 ```bash
 npm install --no-save @electric-sql/pglite@0.5.8 playwright@1.56.0
 npx playwright install chromium        # once
-node --test "tests/calendar/*.test.mjs"  # 190 tests: access rules, sign-in, chairs, requests, files, review, upgrading, emails, events, coverage, assignments, results, the Edge Functions, the Results account states, the directory, the photo drop, and the site's menus
+node --test "tests/calendar/*.test.mjs"  # 192 tests: access rules, sign-in, chairs, requests, files, review, upgrading, emails, events, coverage, assignments, results, the Edge Functions, the Results account states, the directory, the photo drop, and the site's menus
 node tests/calendar/demo-smoke.mjs     # the demo in a real browser, at desktop and phone widths
 node tests/calendar/live-smoke.mjs     # live mode against a local stand-in for Supabase, before and after the events migration
 node tests/calendar/photo-drop-smoke.mjs  # the School Daze photo drop: a guest, an organizer, the slideshow, and a video from the committee
