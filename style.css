@@ -272,9 +272,11 @@ body {
 #main-nav .nav-dropdown-menu li a:focus-visible { outline-offset: -3px; }
 /* A menu opens under the pointer, and for the keyboard when focus is on its link or inside it.
    A touch screen has no pointer to hover with: there the first tap on the label opens the menu
-   (each page's script adds "open") and the second tap follows the link. */
-.nav-dropdown:hover .nav-dropdown-menu,
-.nav-dropdown:focus-within .nav-dropdown-menu,
+   (each page's script adds "open") and the second tap follows the link.
+   Escape closes a menu whatever holds it open. The script takes "open" off and marks the
+   dropdown "shut" until focus leaves it, and "shut-hover" until the pointer leaves it. */
+.nav-dropdown:hover:not(.shut-hover) .nav-dropdown-menu,
+.nav-dropdown:focus-within:not(.shut) .nav-dropdown-menu,
 .nav-dropdown.open .nav-dropdown-menu {
   visibility: visible;
   opacity: 1;
@@ -297,28 +299,35 @@ body {
   right: 0;
   transform: none;
 }
-/* It hangs 6px under its button. This strip fills that gap, so the pointer can cross it without
-   the menu closing. The other menus touch their labels and need none; a strip there would lie
-   over the label and take its clicks. */
-.nav-account-menu::before {
-  content: '';
-  position: absolute;
-  top: -6px;
-  left: 0;
-  right: 0;
-  height: 6px;
-}
-/* The menu is wider than its button and its rows start well to the button's left. A pointer on
-   its way to the start of a row can leave the button low on its left side, so while the menu is
-   open a second strip lies beside the button's last 6px. It is never over the button itself. */
-.nav-account:hover::after,
-.nav-account.open::after {
-  content: '';
-  position: absolute;
-  right: 100%;
-  bottom: 0;
-  width: 9rem;
-  height: 6px;
+/* It hangs 6px under its button, and two invisible strips carry a pointer from the button to the
+   menu without the menu closing. They are there only where a pointer hovers. A finger does not
+   travel, so a menu that a tap opened has none, and a touch screen gives a tap that lands close
+   to a strip to the strip: with them there, a tap low on a social icon would only close the menu. */
+@media (hover: hover) {
+  /* The first strip fills the 6px gap. The other menus touch their labels and need none; a strip
+     there would lie over the label and take its clicks. */
+  .nav-account-menu::before {
+    content: '';
+    position: absolute;
+    top: -6px;
+    left: 0;
+    right: 0;
+    height: 6px;
+  }
+  /* The menu is wider than its button and its rows start well to the button's left. A pointer on
+     its way to the start of a row can leave the button low on its left side, so while the pointer
+     is on the control a second strip lies beside the button's last 6px. It is never over the
+     button itself. It is as wide as the gap before the social icons and stops at them, so it
+     takes no click meant for an icon. Under 1280px the icons are gone and it is longer (see the
+     steps under RESPONSIVE). */
+  .nav-account:hover::after {
+    content: '';
+    position: absolute;
+    right: 100%;
+    bottom: 0;
+    width: 0.75rem;
+    height: 6px;
+  }
 }
 
 /* ─── HERO ─── */
@@ -1628,6 +1637,8 @@ footer {
 @media (max-width: 79.9375em) {
   .nav-social { display: none; }
   .nav-account { margin-left: 2rem; }
+  /* With the icons gone, the strip beside the Sign in button has room to be longer. */
+  .nav-account:hover::after { width: 9rem; }
 }
 @media (max-width: 74.9375em) {
   .nav-account { margin-left: 1.5rem; }

@@ -190,14 +190,15 @@ test('an event, an assignment, and the people read the same from the demo and fr
 });
 
 test('the demo and the database tidy what is typed the same way', async () => {
-  const NBSP = ' ', ZW = '​';
+  const NBSP = '\u00A0', ZW = '\u200B';
+  const GRAD = '\u{1F9D1}\u{1F3FE}\u200D\u{1F393}', FAMILY = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
   for (const [name, side] of sides) {
     const { api, as, x } = side;
     as('staff');
     // One-line fields lose characters that take no room, and a no-break space becomes a plain
     // one. Details and the note lose spaces and line breaks at both ends, and keep the ones inside.
     const e = await api.saveEvent(event({
-      title: `Wine${NBSP}and${ZW} Chill${NBSP}`, location: `﻿Example${NBSP}${NBSP}Hall `, committee: `Social${NBSP}& Fundraising`, contactName: `Fa${ZW}rid Adenuga`,
+      title: `Wine${NBSP}and${ZW} Chill${NBSP}`, location: `\uFEFFExample${NBSP}${NBSP}Hall\u202F`, committee: `Social${NBSP}& Fundraising`, contactName: `Fa${ZW}rid Adenuga`,
       date: inFiveYears(-2), details: ' \n The December social.\nBring a toy. \n\n', coverage: true, coverageKinds: ['photo'], coverageNote: '\n\n The toast.\n '
     }));
     assert.deepEqual([e.title, e.location, e.committee, e.contactName, e.details, e.coverageNote, e.date],
@@ -210,11 +211,32 @@ test('the demo and the database tidy what is typed the same way', async () => {
     assert.equal(first.assignment.note, 'Arrive early.\nUse the side door.', name);
     const second = await api.assign({ kind: 'event', id: e.id, personKind: 'staff', personId: x.staff, note: ' \n\n ' });
     assert.equal(second.assignment.note, '', name);
+
+    // The ends lose everything a browser's trim() takes off, not only spaces and line breaks: a
+    // no-break space, a line or paragraph separator, an ideographic space, a byte order mark, and
+    // the rest. Text made only of those is no text. A zero-width space is not one of them: it stays.
+    const ENDS = '\u0009\u000B\u000C\u00A0\u1680\u2000\u2003\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF';
+    assert.equal(ENDS.trim(), '');
+    let held = first.assignment.id;
+    for (const [typed, kept] of [[`${ENDS}Doors at 7.${NBSP}Bring a toy.${ENDS}`, `Doors at 7.${NBSP}Bring a toy.`], [ENDS, ''], [ZW, ZW], [`${ENDS}${ZW}${ENDS}`, ZW]]) {
+      const saved = await api.saveEvent(event({ details: typed, coverage: true, coverageKinds: ['photo'], coverageNote: typed }), { id: e.id });
+      assert.deepEqual([saved.details, saved.coverageNote], [kept, kept], `${name}: ${JSON.stringify(typed)}`);
+      await api.unassign(held);
+      const again = await api.assign({ kind: 'event', id: e.id, personKind: 'member', personId: x.marked, note: typed });
+      assert.equal(again.assignment.note, kept, `${name}: ${JSON.stringify(typed)}`);
+      held = again.assignment.id;
+    }
+    // An emoji made of several parts is held together by a zero-width joiner, which is kept in the
+    // one-line fields: a graduate with a skin tone and a family come back as they were typed.
+    const party = await api.saveEvent(event({ title: `Graduation party ${GRAD}`, location: `Example Hall ${FAMILY}`, contactName: `Fa${ZW}rid Adenuga ${GRAD}` }), { id: e.id });
+    assert.deepEqual([party.title, party.location, party.contactName], [`Graduation party ${GRAD}`, `Example Hall ${FAMILY}`, `Farid Adenuga ${GRAD}`], name);
     await api.deleteEvent(e.id);
   }
   // The form checks with the same two rules before it sends anything.
-  assert.equal(oneLine(`﻿ Wine${NBSP}and${ZW}  Chill${NBSP}`), 'Wine and Chill');
+  assert.equal(oneLine(`\uFEFF Wine${NBSP}and${ZW}  Chill${NBSP}`), 'Wine and Chill');
   assert.equal(oneLine(ZW.repeat(3)), '');
+  assert.equal(oneLine(`\u2060 Graduation${NBSP}party ${GRAD}\uFEFF`), `Graduation party ${GRAD}`, 'the joiner inside an emoji stays');
+  assert.equal(oneLine('a\u200C\u200Db'), 'a\u200C\u200Db');
   assert.deepEqual(['1999-12-31', '2000-01-01', '2031-10-13', '2031-10-14'].map((d) => eventDateOk(d, '2026-10-13')), [false, true, true, false]);
   assert.deepEqual(['2033-02-28', '2033-03-01'].map((d) => eventDateOk(d, '2028-02-29')), [true, false], 'five years after February 29 is February 28, as the database counts it');
   const app = readFileSync(new URL('../../assets/calendar/app.js', import.meta.url), 'utf8');
@@ -237,7 +259,7 @@ test('the demo refuses what the database refuses, in the same words', async () =
     form({ title: 'ab' }, "Add the event's name."),
     form({ title: '\u200b\u200b\u200b' }, "Add the event's name."),
     form({ title: 'ab\u00a0' }, "Add the event's name."),
-    form({ title: 'a\u200c\u200d\u2060\ufeffb' }, "Add the event's name."),
+    form({ title: 'a\u200b\u2060\ufeffb' }, "Add the event's name."),
     form({ title: long(121) }, 'Keep the event name under 120 characters.'),
     form({ date: '' }, 'Choose a date.'),
     form({ startTime: '' }, 'Add a start time, or clear the end time.'),

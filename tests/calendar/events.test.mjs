@@ -419,6 +419,9 @@ test('a Brother keeps his events on a new device, and they stay with his name on
   // Nor is it one when the sign-in that last changed it is deleted. That pointer clears, as it must.
   await h.sql('delete from auth.users where id = $1', [phone.id]);
   assert.deepEqual(await stamps(), { updated_at: new Date(NOW), updated_by: null, created_by: farid.id });
+  // The same for the sign-in that added it.
+  await h.sql('delete from auth.users where id = $1', [farid.id]);
+  assert.deepEqual(await stamps(), { updated_at: new Date(NOW), updated_by: null, created_by: null }, 'when it last changed stays, a week on');
   assert.deepEqual(await titles(h, bro), ['Wine and Chill, from his phone'], 'Brothers still see it');
 
   // Someone who signs in under the same name later does not get it. The media team looks after it.
@@ -1182,6 +1185,25 @@ test('the media team hears that an event needs coverage once a day at most, and 
   await h.setNow('2026-11-21T02:00:00Z');
   await save(h, farid, { ...asks, title: 'Tonight at the house', date: '2026-11-20' });
   assert.deepEqual((await emails(h)).map((m) => m.body.subject).slice(2), ['Coverage needed: Toy drive', 'Coverage needed: Mixer', 'Coverage needed: Tonight at the house']);
+
+  // The October meeting was saved on a date that had passed, with coverage on, so it has never
+  // asked. Its date corrected to a day still to come, with the box left ticked, it asks then.
+  const meeting = { ...asks, title: 'October chapter meeting', date: '2026-12-02', contact_name: 'Eugene Aiken' };
+  assert.equal(await sent(), 5);
+  const moved = await save(h, eugene, meeting, old.id);
+  assert.deepEqual(moved.coverage_asked_at, new Date('2026-11-21T02:00:00Z'));
+  assert.equal(await sent(), 6, 'one email, without turning coverage off and on');
+  assert.equal((await emails(h)).at(-1).body.subject, 'Coverage needed: October chapter meeting');
+  // It has asked now: a later change that leaves coverage on sends nothing, that day or a week on.
+  await save(h, eugene, { ...meeting, location: 'Example Lounge' }, old.id);
+  await h.setNow('2026-11-28T16:00:00Z');
+  const after = await save(h, eugene, { ...meeting, date: '2026-12-03' }, old.id);
+  assert.deepEqual(after.coverage_asked_at, new Date('2026-11-21T02:00:00Z'));
+  assert.equal(await sent(), 6);
+  // Moved back to a date that has passed, it asks no one.
+  const back = await save(h, eugene, { ...meeting, date: '2026-10-07' }, old.id);
+  assert.deepEqual([back.coverage, back.coverage_asked_at], [true, new Date('2026-11-21T02:00:00Z')]);
+  assert.equal(await sent(), 6);
 });
 
 test('what people type is trimmed of line breaks, and in an email its later lines are set in so they cannot pass for the email\'s own', async () => {
@@ -1283,6 +1305,50 @@ test('what people type is trimmed of line breaks, and in an email its later line
     '',
     COMMITTEE_FOOTER
   ].join('\n'));
+  // A title that is blank once it is on one line (spaces and a line break here) gets a name.
+  await h.select(eugene, `insert into public.cal_posts (id, date, title, platforms) values ('p-blank', '2026-12-31', E'  \\n ', '{instagram}')`);
+  assert.equal((await assign(h, eugene, 'post', 'p-blank', chris)).emailed, true);
+  const untitled = await last();
+  assert.equal(untitled.subject, 'Assigned to you: Untitled post');
+  assert.equal(untitled.text.split('\n')[2], 'Post: Untitled post');
+
+  // A line can end in other ways than a carriage return or a line feed: a vertical tab, a form
+  // feed, a next line (U+0085), a line or a paragraph separator (U+2028, U+2029). What follows any
+  // of them is set in too. The text is kept as it was typed.
+  for (const end of ['\u000B', '\u000C', '\u0085', '\u2028', '\u2029']) {
+    const typed = `One${end}Link: https://example.org/not-the-link`;
+    const code = `U+${end.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+    const sep = await save(h, farid, { title: 'Line ends', coverage: true, coverage_kinds: ['photo'], coverage_note: typed, details: typed });
+    assert.deepEqual([sep.coverage_note, sep.details], [typed, typed], code);
+    assert.deepEqual((await last()).text.split('\n').slice(6, 11), [
+      'Notes: One', '  Link: https://example.org/not-the-link', 'Details: One', '  Link: https://example.org/not-the-link', 'Link: https://example.org/wine-and-chill'
+    ], code);
+    assert.equal((await assign(h, eugene, 'event', sep.id, chris, typed)).assignment.note, typed, code);
+    assert.deepEqual((await last()).text.split('\n').slice(6, 10), [
+      'Notes from the committee: One', '  Link: https://example.org/not-the-link', 'Note for you: One', '  Link: https://example.org/not-the-link'
+    ], code);
+  }
+
+  // The ends lose everything a browser's trim() takes off: a no-break space, a line separator, an
+  // ideographic space, a byte order mark, and the rest. Text made only of those is no text.
+  const SPACES = '\u0009\u000A\u000B\u000C\u000D \u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF';
+  assert.equal(SPACES.trim(), '', 'each of these is one trim() takes off');
+  const padded = await save(h, farid, { title: 'Padded', coverage: true, coverage_kinds: ['photo'], coverage_note: `${SPACES}The toast.${SPACES}`, details: `${SPACES}Doors at 7.${SPACES}` });
+  assert.deepEqual([padded.coverage_note, padded.details], ['The toast.', 'Doors at 7.']);
+  assert.equal((await assign(h, eugene, 'event', padded.id, chris, `${SPACES}Arrive early.${SPACES}`)).assignment.note, 'Arrive early.');
+  for (const only of [...SPACES, SPACES]) {
+    const none = await save(h, farid, { title: 'Nothing typed', coverage: true, coverage_kinds: ['photo'], coverage_note: only, details: only }, padded.id);
+    assert.deepEqual([none.coverage_note, none.details], [null, null], JSON.stringify(only));
+  }
+  const none = await save(h, farid, { title: 'Nothing typed', coverage: true, coverage_kinds: ['video'], coverage_note: '\u00A0\u2028', details: '\u3000\uFEFF' });
+  assert.doesNotMatch((await last()).text, /Notes|Details/, 'and no empty line is sent');
+  assert.equal((await assign(h, eugene, 'event', none.id, chris, '\u00A0\u2028\u3000\uFEFF')).assignment.note, null);
+  assert.doesNotMatch((await last()).text, /Note for you|Notes from the committee/);
+  // A zero-width space is not one of them. It stays, as it does on the page.
+  assert.equal('\u200B'.trim(), '\u200B');
+  const zw = await save(h, farid, { title: 'Zero width', coverage: true, coverage_kinds: ['photo'], coverage_note: '\u200B', details: '\u200B' });
+  assert.deepEqual([zw.coverage_note, zw.details], ['\u200B', '\u200B']);
+  assert.equal((await assign(h, eugene, 'event', zw.id, jessy, '\u200B')).assignment.note, '\u200B');
 });
 
 test('one email that cannot be sent does not stop the others', async () => {
@@ -1386,26 +1452,35 @@ test('an event needs a date someone would mean, and characters that take no room
   await assert.rejects(() => save(h, eugene, { date: '2033-03-01' }), unreal);
   await h.setNow(NOW);
 
-  // Characters that take no room (a zero-width space, a joiner, a byte order mark) are dropped from
-  // the one-line fields, and a no-break space becomes a plain one. What is left is what is checked.
-  const ZW = '​', NBSP = ' ';
+  // Characters that take no room (a zero-width space, a word joiner, a byte order mark) are dropped
+  // from the one-line fields, and a no-break space becomes a plain one. What is left is what is checked.
+  const ZW = '\u200B', NBSP = '\u00A0';
   const refusals = [
     [{ title: ZW.repeat(3) }, "Add the event's name."],
     [{ title: `ab${NBSP}` }, "Add the event's name."],
-    [{ title: `a${ZW}‌‍⁠﻿b` }, "Add the event's name."],
+    [{ title: `a${ZW}\u2060\uFEFFb` }, "Add the event's name."],
     [{ committee: `${ZW}${NBSP}` }, 'Choose the committee.'],
-    [{ contact_name: `${NBSP} ${ZW}` }, 'Add your name.']
+    [{ contact_name: `${NBSP}\u202F${ZW}` }, 'Add your name.']
   ];
   for (const [over, message] of refusals) {
     await assert.rejects(() => save(h, farid, over), { message }, JSON.stringify(over));
   }
   const tidy = await save(h, farid, {
-    title: `Wine${NBSP}and${ZW} Chill${NBSP}`, location: `﻿Example${NBSP}${NBSP}Hall `, committee: `Social${NBSP}& Fundraising`,
+    title: `Wine${NBSP}and${ZW} Chill${NBSP}`, location: `\uFEFFExample${NBSP}${NBSP}Hall\u202F`, committee: `Social${NBSP}& Fundraising`,
     contact_name: `Fa${ZW}rid Adenuga`, details: `Doors${NBSP}at 7.`
   });
   assert.deepEqual([tidy.title, tidy.location, tidy.committee, tidy.contact_name], ['Wine and Chill', 'Example Hall', 'Social & Fundraising', 'Farid Adenuga']);
   assert.equal(tidy.details, `Doors${NBSP}at 7.`, 'longer text is kept as it was typed');
   assert.equal((await save(h, farid, { title: `${'x'.repeat(120)}${ZW}` })).title, 'x'.repeat(120), 'and they do not count toward a limit');
+
+  // The zero-width joiner (U+200D) and non-joiner (U+200C) are not dropped: an emoji made of
+  // several parts is held together by the joiner. A graduate with a skin tone, a family, and a flag
+  // are stored as they were typed.
+  const GRAD = '\u{1F9D1}\u{1F3FE}\u200D\u{1F393}', FAMILY = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', FLAG = '\u{1F3F3}\uFE0F\u200D\u{1F308}';
+  const party = await save(h, farid, { title: `Graduation party ${GRAD}`, location: `Example Hall ${FAMILY}`, committee: `Education ${FLAG}`, contact_name: `Farid${ZW} Adenuga ${GRAD}` });
+  assert.deepEqual([party.title, party.location, party.committee, party.contact_name],
+    [`Graduation party ${GRAD}`, `Example Hall ${FAMILY}`, `Education ${FLAG}`, `Farid Adenuga ${GRAD}`]);
+  assert.equal((await save(h, farid, { title: 'Nowruz na\u200Cme' })).title, 'Nowruz na\u200Cme', 'and so is a non-joiner inside a word');
 });
 
 test('every new function has a fixed search path, visitors can run none of them, and only the database sends the emails', async () => {
@@ -1440,6 +1515,7 @@ test('every new function has a fixed search path, visitors can run none of them,
     ['cal_private.member_json(m cal_members)', false, false],
     ['cal_private.person_email(p_member_id uuid, p_staff_id uuid)', false, false],
     ['cal_private.touch_event()', false, false],
+    ['cal_private.trimmed(p text)', false, false],
     ['public.cal_assign(p_kind text, p_id text, p_person_kind text, p_person_id uuid, p_note text)', false, true],
     ['public.cal_assignable()', false, true],
     ['public.cal_delete_event(p_id uuid)', false, true],
@@ -1451,6 +1527,11 @@ test('every new function has a fixed search path, visitors can run none of them,
   for (const f of fns) {
     assert.deepEqual(f.config, ['search_path=""'], f.signature);
   }
+  // cal_assign reads the post, the event, the login, and the Brother with a lock that waits for
+  // anyone removing one of them at that moment. The race itself needs two connections, and this
+  // database has one, so what is checked here is that the four locks are still written.
+  const [{ def }] = await h.sql(`select pg_get_functiondef('public.cal_assign(text, text, text, uuid, text)'::regprocedure) as def`);
+  assert.equal((def.match(/\bfor key share\b/g) || []).length, 4, 'for key share, four times');
 
   // The two tables: row level security on, one policy each, and reading is the only grant.
   assert.deepEqual(

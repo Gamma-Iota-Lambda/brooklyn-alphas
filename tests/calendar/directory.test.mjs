@@ -439,9 +439,51 @@ test('after a visiting Brother sends the form, focus goes to the thank-you headi
   assert.match(dir, /<h2 tabindex="-1">Thank you, /, 'the heading can take focus');
   const sent = dir.slice(dir.indexOf('S.guest.done = res;'));
   const lines = sent.slice(0, sent.indexOf('return true;'));
-  assert.match(lines, /renderGuest\(\);[\s\S]*viewToTop\(\);[\s\S]*const thanks = \$\('\.thanks h2', el\.view\);[\s\S]*thanks\.focus\(\{ preventScroll: true \}\);/, 'drawn, brought up under the menu, then focused');
-  assert.match(lines, /if \(thanks\.getBoundingClientRect\(\)\.bottom > window\.innerHeight\) thanks\.scrollIntoView\(/, 'and scrolled into view when it is still below the screen');
+  assert.match(lines, /renderGuest\(\);[\s\S]*const thanks = \$\('\.thanks h2', el\.view\);\s*if \(thanks\) \{ thanks\.focus\(\{ preventScroll: true \}\); thanksIntoView\(thanks\); \}/, 'drawn, focused, then brought on screen');
   assert.doesNotMatch(lines, /window\.scrollTo\(\{ top: 0/, 'not the top of the page, which hides it on a small phone');
+});
+
+test('the thank-you is brought on screen by one scroll that does not depend on where the page is', () => {
+  // Enter pressed the instant focus reaches the Send button catches the page partway through a
+  // smooth scroll down to that button. A scroll made only "if the page is below the view" or "if
+  // the heading is below the screen" is then skipped, and the page carries on past the thank-you.
+  const dir = siteFile('assets/directory/app.js');
+  const from = dir.slice(dir.indexOf('function thanksIntoView(heading) {'));
+  const body = from.slice(0, from.indexOf('\n}\n'));
+  assert.ok(body.length > 200, 'thanksIntoView is there');
+  assert.match(body, /let target = Math\.min\(viewTop\(\), lowest\);/, 'the top of the view, or as far down as the page now goes');
+  assert.match(body, /const top = box\.top \+ window\.scrollY - target;/, 'where the heading will be, not where it is');
+  assert.match(body, /if \(top < navHeight\(\) \|\| top \+ box\.height > window\.innerHeight\) target = /, 'the heading has to end up between the menu bar and the bottom of the screen');
+  assert.match(body, /\n  window\.scrollTo\(\{ top: target, behavior: 'auto' \}\);$/, 'the scroll is always made: nothing stands in front of it');
+  assert.doesNotMatch(body, /behavior: 'instant'/, 'a jump lets the scroll already on its way add a step after it');
+  // The other views keep the old rule: only a reader who had scrolled past the top is brought back.
+  assert.match(dir, /function viewToTop\(\) \{\s*const target = viewTop\(\);\s*if \(window\.scrollY > target\) window\.scrollTo\(\{ top: target, behavior: 'auto' \}\);\s*\}/);
+});
+
+test('what a visiting Brother has typed is kept while he is away from the form, in the page\'s memory only', () => {
+  const dir = siteFile('assets/directory/app.js');
+  assert.match(dir, /guest: \{ done: null, typed: \{\} \},/, 'starts empty on every load');
+  // Kept field by field as he types, from the visiting Brothers form and no other.
+  const from = dir.slice(dir.indexOf('function keepGuest(e) {'));
+  const keep = from.slice(0, from.indexOf('\n}\n'));
+  assert.match(keep, /if \(!field\.id \|\| !field\.closest \|\| !field\.closest\('#gc-form\[data-kind="guest"\]'\)\) return;\s*S\.guest\.typed\[field\.id\] = field\.type === 'checkbox' \? field\.checked : field\.value;$/);
+  assert.match(dir, /document\.addEventListener\('input', \(e\) => \{[^}]*\}[^}]*\}\s*keepGuest\(e\);\s*\}\);/, 'on every keystroke');
+  assert.match(dir, /document\.addEventListener\('change', \(e\) => \{ if \(e\.target\.id === 'gc-import'\) readImport\(e\.target\.files\[0\]\); else keepGuest\(e\); \}\);/, 'and on a change the browser makes itself');
+  // Put back whenever the form is drawn again: after Back and Forward, and after another tab.
+  const drawn = dir.slice(dir.indexOf('function renderGuest() {'));
+  const draw = drawn.slice(0, drawn.indexOf('\n}\n'));
+  const back = draw.match(/for \(const \[id, value\] of Object\.entries\(G\.typed\)\) \{\s*const field = document\.getElementById\(id\);\s*if \(!field \|\| !el\.view\.contains\(field\)\) continue;\s*if \(field\.type === 'checkbox'\) field\.checked = value; else field\.value = value;\s*\}$/);
+  assert.ok(back, 'the last thing renderGuest does to the form');
+  // Gone once the form is sent, so "Add another brother" starts with an empty form.
+  assert.match(dir, /S\.guest\.done = res;\s*S\.guest\.typed = \{\};\s*renderGuest\(\);/);
+  // These are personal details and the form is used on shared devices. Nothing of them may be
+  // written where the next person could find it: the page stores one thing, the name used to
+  // sign in, and nothing else reaches storage, a cookie or the address.
+  assert.doesNotMatch(keep + back[0], /store\.|Storage|cookie|location|history/);
+  assert.deepEqual(dir.match(/store\.set\([^)]*\)/g), ["store.set('last-name', name)", "store.set('last-name', name)"]);
+  assert.equal(dir.split('localStorage').length - 1, 2, 'localStorage is touched only inside "store"');
+  assert.doesNotMatch(dir, /sessionStorage|document\.cookie/);
+  assert.doesNotMatch(dir, /S\.guest\.typed[^;\n]*(?:location|history|JSON\.stringify)/);
 });
 
 test('the page keeps its top padding when the bar slims down on a scrolled phone', () => {

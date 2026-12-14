@@ -160,6 +160,26 @@ const guestForm = '#gc-view #gc-form[data-kind="guest"]';
   assert.equal(await page.locator('#gc-actions a[href="calendar.html"]').count(), 0, 'the link to the calendar waits for a sign-in');
   await shot(page, 'desktop-visitor');
 
+  step('visitor, keyboard: Escape closes the sign-in drawer, then the Sign in menu, and focus stays on Sign in');
+  const signIn = '#main-nav .nav-account > a.nav-signin';
+  const onSignIn = () => page.evaluate((sel) => document.activeElement === document.querySelector(sel), signIn);
+  const menuShows = () => page.evaluate(() => getComputedStyle(document.querySelector('#main-nav .nav-account-menu')).visibility === 'visible');
+  await page.locator(signIn).focus();
+  await page.keyboard.press('Enter');
+  await drawer(page).locator('#gc-form').waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('#gc-drawer').hidden);
+  assert.equal(await onSignIn(), true, 'focus is back on the Sign in button');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  assert.equal(await onSignIn(), true, 'a second Escape leaves focus on it, not on the page body');
+  assert.equal(await menuShows(), false, 'and its menu is shut while focus stays there');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForTimeout(400);
+  assert.equal(await menuShows(), true, 'the menu opens again once focus has left and come back');
+  await page.keyboard.press('Escape');
+
   step('visitor: Sign in on the first card opens the drawer, and its line for visiting Brothers opens the form');
   await gil.locator('[data-act="signin"]').click();
   await drawer(page).locator('#gc-form').waitFor();
@@ -226,6 +246,27 @@ const guestForm = '#gc-view #gc-form[data-kind="guest"]';
   await page.fill('#f-last_name', 'Mensah');
   await page.click('#gc-form button[type="submit"]');
   assert.match(await page.textContent('#gc-form-err'), /email or a phone number/);
+
+  step('visitor: what he has typed is still there after Back and Forward and after another tab, and is saved nowhere');
+  const typed = () => page.evaluate(() => ['f-first_name', 'f-last_name', 'f-city'].map((id) => document.getElementById(id).value).concat(document.getElementById('f-greetings').checked));
+  await page.fill('#f-city', 'Accra');
+  await page.locator('#f-greetings').uncheck({ force: true });
+  await page.goBack();
+  await page.waitForSelector('#gc-view .ways');
+  await page.goForward();
+  await page.waitForSelector(guestForm);
+  assert.deepEqual(await typed(), ['Kofi', 'Mensah', 'Accra', false], 'after Back and Forward');
+  await page.click('.tab[data-view="guide"]');
+  await page.waitForSelector('.guide');
+  await page.click('.tab[data-view="guest"]');
+  await page.waitForSelector(guestForm);
+  assert.deepEqual(await typed(), ['Kofi', 'Mensah', 'Accra', false], 'after another tab');
+  // Personal details, on a device that may be shared: they stay in the open page and nowhere else.
+  const saved = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage), document.cookie, location.href, history.state]));
+  assert.doesNotMatch(saved, /Kofi|Mensah|Accra/, 'nothing typed is in storage, a cookie or the address');
+  await page.fill('#f-city', '');
+  await page.locator('#f-greetings').check({ force: true });
+
   await page.fill('#f-email', 'kofi@example.org');
   await page.fill('#f-initiation_chapter', 'Kappa Chapter');
   await page.fill('#f-home_chapter', 'Zeta Chapter');
@@ -235,6 +276,10 @@ const guestForm = '#gc-view #gc-form[data-kind="guest"]';
   await page.click('#gc-form button[type="submit"]');
   await page.waitForSelector('.thanks');
   assert.match(await page.textContent('.thanks'), /Thank you, Kofi Mensah/);
+  step('visitor: a form that was sent is not kept, so "Add another brother" starts empty');
+  await page.click('[data-act="guest-again"]');
+  await page.waitForSelector(guestForm);
+  assert.deepEqual(await typed(), ['', '', '', true]);
   await role(page, 'staff');
   await page.waitForSelector('.bro');
   await page.click('.tab[data-view="manage"]');
@@ -341,6 +386,31 @@ const guestForm = '#gc-view #gc-form[data-kind="guest"]';
     return top > document.querySelector('#main-nav').getBoundingClientRect().bottom && top < window.innerHeight / 2;
   }, null, { timeout: 5000 });
   await shot(page, 'phone-guest');
+  await ctx.close();
+}
+
+// ------------------------------------------------------------------ small screens, visitor, keyboard
+for (const viewport of [{ width: 320, height: 460 }, { width: 390, height: 600 }]) {
+  const { ctx, page } = await open(viewport);
+  await role(page, 'visitor');
+  step(`${viewport.width}x${viewport.height}, visitor: sent with Enter the instant focus reaches Send, the thank-you heading ends up on screen`);
+  await goHash(page, 'guest');
+  await page.waitForSelector(guestForm);
+  await page.fill('#f-first_name', 'Sample');
+  await page.fill('#f-last_name', 'Visitor');
+  await page.fill('#f-email', 'sample.visitor@example.org');
+  // Focus on the button starts a smooth scroll down to it, and Enter lands while the page is still moving.
+  await page.locator('#gc-form button[type="submit"]').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.thanks h2');
+  await page.waitForTimeout(1500);
+  const at = await page.evaluate(() => {
+    const heading = document.querySelector('.thanks h2');
+    const box = heading.getBoundingClientRect();
+    return { top: Math.round(box.top), bottom: Math.round(box.bottom), bar: Math.round(document.querySelector('#main-nav').getBoundingClientRect().bottom), screen: window.innerHeight, focused: document.activeElement === heading };
+  });
+  assert.ok(at.top >= at.bar - 1 && at.bottom <= at.screen, `the heading is between the menu bar and the bottom of the screen: ${JSON.stringify(at)}`);
+  assert.equal(at.focused, true, 'and focus is on it');
   await ctx.close();
 }
 

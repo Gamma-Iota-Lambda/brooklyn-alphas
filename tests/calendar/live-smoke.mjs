@@ -86,8 +86,9 @@ const toast = async (page, re) => {
     return t && !t.hidden && new RegExp(src).test(t.textContent);
   }, re.source, { timeout: 8000 });
 };
-const formError = async (page, re) => {
-  await page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#gc-form-err')?.textContent || ''), re.source, { timeout: 8000 });
+// A form's message: at the end of the form, or in a place of its own beside the field (where).
+const formError = async (page, re, where = '#gc-form-err') => {
+  await page.waitForFunction(([src, sel]) => { const p = document.querySelector(sel); return !!p && !p.hidden && new RegExp(src).test(p.textContent); }, [re.source, where], { timeout: 8000 });
 };
 const shot = async (page, name) => { if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `${SHOTS}/live-${name}.png` }); } };
 const one = async (sql, params) => (await server.sql(sql, params))[0];
@@ -187,6 +188,37 @@ await media.page.waitForSelector('.guide');
 assert.doesNotMatch(await media.page.locator('.guide').innerText(), /Add event|media committee/, 'the guide leaves events out too');
 assert.deepEqual(errors, [], 'nothing went wrong in the browser');
 
+step('on a slow connection Add event can show before the page learns there are no events: the form closes and says why');
+{
+  // The two events reads answer three seconds late. Until they do, the page offers Add event.
+  const page = media.page, slow = /\/rest\/v1\/cal_(events|assignments)/;
+  await page.route(slow, async (r) => { await new Promise((done) => setTimeout(done, 3000)); await r.continue().catch(() => {}); });
+  const add = page.locator('#gc-actions [data-act="add-event"]');
+  const formGone = async (how) => {
+    await toast(page, /^Events are not set up on this calendar yet\.$/);
+    await closed(page);
+    assert.equal(await add.count(), 0, `Add event is gone, ${how}`);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'gc-view', `focus is on the page, not lost, ${how}`);
+  };
+  // The form is open when the reads come back.
+  await page.reload();
+  await add.click();
+  await page.fill('#e-title', 'Too early');
+  await formGone('when the read fails under an open form');
+  // The form is sent before they do. The database's own words for it are not shown.
+  await page.reload();
+  await add.click();
+  await page.fill('#e-title', 'Too early');
+  await page.selectOption('#e-committee', 'Education');
+  await D(page).getByRole('button', { name: 'Add event' }).click();
+  await formGone('when the form was sent first');
+  assert.doesNotMatch(await page.locator('.gc-main').innerText(), /Could not find|schema cache/);
+  await page.waitForTimeout(3200); // the slowed reads come back before the next step
+  await page.unroute(slow);
+  assert.equal(await page.locator('#gc-drawer').isHidden(), true);
+  assert.deepEqual(errors, [], 'and nothing went wrong in the browser');
+}
+
 step('the events migration runs, and after a reload the page offers events');
 await server.migrate(EVENTS);
 await reload(media.page);
@@ -217,7 +249,8 @@ await D(media.page).getByRole('button', { name: 'Add event' }).click();
 await formError(media.page, /Links need to start with https:/);
 await media.page.fill('#e-link', 'https://example.org/social');
 await D(media.page).getByRole('button', { name: 'Add event' }).click();
-await formError(media.page, /Choose what you need: photos, video, or both\./);
+await formError(media.page, /Choose what you need: photos, video, or both\./, '#gc-kinds-err');
+assert.equal(await media.page.locator('#gc-form-err').isHidden(), true, 'one message at a time: the one about the link is gone');
 await media.page.check('input[name="e-kinds"][value="video"]');
 await media.page.check('input[name="e-kinds"][value="photo"]');
 await media.page.fill('#e-note', 'The toy drive table and a group photo.');
@@ -266,6 +299,61 @@ step('in a second tab, what another login changed arrives without a reload: some
   await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
   await tab.waitForFunction(() => [...document.querySelectorAll('#gc-assign-who option')].some((o) => /Marcus Reed/.test(o.textContent)));
   assert.deepEqual(await people(), ['Choose someone', 'Eugene Aiken', 'Marcus Reed (no email on file)'], 'the open panel lists him, with no reload');
+
+  // He is chosen and a note typed, and another login takes him off the media committee. Assign
+  // sends the choice, the database says what happened, and the picker comes back without him and
+  // with the note kept. Twice: before this page has read the list again, and after. A panel with
+  // someone chosen is left alone by a refresh, so the second time the picker still shows a person
+  // the page's own list no longer has.
+  const assignButton = D(tab).getByRole('button', { name: 'Assign', exact: true });
+  const onTheEvent = () => one(`select count(*)::int as n from public.cal_assignments where event_id = (select id from public.cal_events where title = 'Second tab event')`).then((r) => r.n);
+  const picked = () => tab.evaluate(() => { const who = document.querySelector('#gc-assign-who'); return [who.selectedOptions[0].textContent, document.querySelector('#gc-assign-note').value, document.activeElement.id]; });
+  const refreshed = async (minutes) => {
+    const read = tab.waitForResponse((r) => /\/rpc\/cal_assignable/.test(r.url()));
+    await tab.clock.setFixedTime(new Date(Date.now() + minutes * 60000));
+    await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await read;
+    await tab.waitForTimeout(300);
+  };
+  for (const readFirst of [false, true]) {
+    const when = readFirst ? 'after the page read the list again' : 'before the page read the list again';
+    await tab.selectOption('#gc-assign-who', { label: 'Marcus Reed (no email on file)' });
+    await tab.fill('#gc-assign-note', 'Bring the long lens');
+    await server.sql(`update public.cal_members set media = false where display_name = 'Marcus Reed'`);
+    if (readFirst) {
+      await refreshed(4);
+      assert.deepEqual(await picked(), ['Marcus Reed (no email on file)', 'Bring the long lens', 'gc-assign-note'], 'the refresh left the half-made assignment alone');
+    }
+    await assignButton.click();
+    await toast(tab, /^Marcus Reed is not on the media committee\. Add him in Manage access first\.$/);
+    await tab.waitForFunction(() => ![...document.querySelectorAll('#gc-assign-who option')].some((o) => /Marcus Reed/.test(o.textContent)));
+    assert.deepEqual(await people(), ['Choose someone', 'Eugene Aiken'], when);
+    assert.deepEqual(await picked(), ['Choose someone', 'Bring the long lens', 'gc-assign-who'], `no one is chosen now, the note is still there, and focus is on the picker, ${when}`);
+    assert.equal(await onTheEvent(), 0);
+    // "Choose someone" is what an empty picker gets, and only that.
+    await assignButton.click();
+    await toast(tab, /^Choose someone to assign\.$/);
+    if (readFirst) break;
+    // He goes back on the media committee, and this page lists him again once the note is cleared.
+    await server.sql(`update public.cal_members set media = true where display_name = 'Marcus Reed'`);
+    await tab.fill('#gc-assign-note', '');
+    await refreshed(2);
+    await tab.waitForFunction(() => [...document.querySelectorAll('#gc-assign-who option')].some((o) => /Marcus Reed/.test(o.textContent)));
+  }
+
+  // An assignment made here is taken back elsewhere. Remove says it is no longer there, and it
+  // comes off this page: the panel, and the row behind it.
+  await tab.selectOption('#gc-assign-who', { label: 'Eugene Aiken' });
+  await assignButton.click();
+  await toast(tab, /^Assigned to you\.$/);
+  const secondRow = tab.locator('#gc-view .row', { hasText: 'Second tab event' });
+  assert.deepEqual([await D(tab).locator('.assignee').count(), await secondRow.locator('.yours').count(), await onTheEvent()], [1, 1, 1]);
+  await server.sql(`delete from public.cal_assignments where event_id = (select id from public.cal_events where title = 'Second tab event')`);
+  await D(tab).getByRole('button', { name: 'Remove Eugene Aiken' }).click();
+  await toast(tab, /^That assignment is no longer there\.$/);
+  await tab.waitForFunction(() => !document.querySelector('#gc-drawer .assignee'));
+  assert.equal(await secondRow.locator('.yours').count(), 0, 'the row no longer says it is his');
+  assert.match(await D(tab).locator('#gc-assigned').innerText(), /No one yet\./);
   await tab.keyboard.press('Escape');
   await closed(tab);
 

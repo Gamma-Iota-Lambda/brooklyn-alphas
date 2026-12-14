@@ -182,11 +182,24 @@ test('every page carries the same lines for Escape, Tab in the phone menu, and t
   assert.ok(first.length > 1500, `${pages[0]}: the lines`);
   // Escape closes the phone menu the way its button does, and focus goes back to that button.
   assert.match(first, /if \(e\.key === 'Escape' && menuOpen\) \{ hamburger\.click\(\); hamburger\.focus\(\); return; \}/);
-  // Escape closes a dropdown in the bar: one a tap opened, and one the keyboard's focus holds open.
-  assert.match(first, /if \(e\.key === 'Escape'\) \{\s*document\.querySelectorAll\('#main-nav \.nav-dropdown\.open'\)\.forEach\(d => d\.classList\.remove\('open'\)\);\s*if \(e\.target\.closest && e\.target\.closest\('#main-nav \.nav-dropdown'\)\) e\.target\.blur\(\);/);
+  // Escape closes a dropdown in the bar whatever holds it open. A tap: "open" comes off. The
+  // keyboard: focus goes to the dropdown's own label, never to the page body, and "shut" keeps
+  // the menu closed until focus leaves the dropdown. The pointer: "shut-hover" keeps it closed
+  // until the pointer leaves. Focus moves before the menu is hidden.
+  assert.match(first, /if \(e\.key === 'Escape'\) \{\s*const at = e\.target\.closest && e\.target\.closest\('#main-nav \.nav-dropdown'\);\s*\/\/[^\n]*\n\s*if \(at\) at\.querySelector\(':scope > a'\)\.focus\(\);\s*dropdowns\.forEach\(d => \{\s*d\.classList\.remove\('open'\);\s*if \(d === at\) d\.classList\.add\('shut'\);\s*if \(d\.matches\(':hover'\)\) d\.classList\.add\('shut-hover'\);\s*\}\);\s*return;/);
+  assert.doesNotMatch(first, /\.blur\(\)/, 'Escape leaves focus on something');
+  assert.match(first, /const dropdowns = document\.querySelectorAll\('#main-nav \.nav-dropdown'\);/);
+  assert.match(first, /d\.addEventListener\('focusout', e => \{ if \(!d\.contains\(e\.relatedTarget\)\) d\.classList\.remove\('shut'\); \}\);/, '"shut" comes off when focus leaves the dropdown, not when it moves inside it');
+  assert.match(first, /d\.addEventListener\('mouseleave', \(\) => d\.classList\.remove\('shut-hover'\)\);/, '"shut-hover" comes off when the pointer leaves');
   // Tab goes round inside the open phone menu.
   assert.match(first, /const stops = \[\.\.\.mobileMenu\.querySelectorAll\('a\[href\], button'\)\];/);
   assert.match(first, /if \(next >= 0\) \{ e\.preventDefault\(\); stops\[next\]\.focus\(\); \}/);
+  // Whether a tap is a first tap is read from what holds the menu open as the finger comes down:
+  // "open", the pointer, or focus inside. Whether the menu can be seen does not say, because a
+  // menu fades for a quarter of a second after it has closed.
+  assert.match(first, /firstTap = label && !inside\.matches\('\.open, :hover:not\(\.shut-hover\), :focus-within:not\(\.shut\)'\) \? label : null;/);
+  assert.doesNotMatch(first, /getComputedStyle|visibility/, 'the fading menu is not asked');
+  assert.match(first, /dropdowns\.forEach\(d => d\.classList\.remove\('shut-hover'\)\);\s*\}, true\);/, 'a tap or a click starts afresh after Escape');
   // The first tap opens a menu only where there is no hover, and never for the keyboard (detail 0).
   assert.match(first, /const opens = label && label === firstTap && e\.detail !== 0 && window\.matchMedia\('\(hover: none\)'\)\.matches;/);
   assert.match(first, /if \(!opens\) return;\s*e\.preventDefault\(\);\s*e\.stopImmediatePropagation\(\);\s*label\.parentElement\.classList\.add\('open'\);\s*\}, true\);/, 'the first tap is kept from the link, and from every later listener');
@@ -198,7 +211,7 @@ test('every page carries the same lines for Escape, Tab in the phone menu, and t
     if (fade > 0) assert.ok(html.indexOf(first) < fade, `${page}: before the fade`);
   }
   const css = readFileSync(join(root, 'style.css'), 'utf8');
-  assert.match(css, /\.nav-dropdown:hover \.nav-dropdown-menu,\s*\.nav-dropdown:focus-within \.nav-dropdown-menu,\s*\.nav-dropdown\.open \.nav-dropdown-menu \{\s*visibility: visible;/, 'style.css: "open" shows a menu, as hover and focus do');
+  assert.match(css, /\.nav-dropdown:hover:not\(\.shut-hover\) \.nav-dropdown-menu,\s*\.nav-dropdown:focus-within:not\(\.shut\) \.nav-dropdown-menu,\s*\.nav-dropdown\.open \.nav-dropdown-menu \{\s*visibility: visible;/, 'style.css: "open" shows a menu, as hover and focus do, and Escape\'s two marks switch those two off');
   assert.match(css, /\.nav-dropdown:focus-within:not\(:hover\):not\(\.open\):not\(:has\(:focus-visible\)\) \.nav-dropdown-menu \{/, 'style.css: a menu a tap opened is not hidden again');
 });
 
@@ -252,6 +265,20 @@ test('no invisible strip lies over a menu label', () => {
   assert.match(css, /\.nav-account-menu \{\s*top: calc\(100% \+ 6px\);/, 'the Sign in menu hangs 6px under its button');
   assert.match(css, /\.nav-account-menu::before \{\s*content: '';\s*position: absolute;\s*top: -6px;\s*left: 0;\s*right: 0;\s*height: 6px;\s*\}/, 'its strip is 6px tall');
   // A second strip helps the pointer reach the start of a menu row. It lies beside the button
-  // (right: 100% starts it at the button's left edge), never over it.
-  assert.match(css, /\.nav-account:hover::after,\s*\.nav-account\.open::after \{[^}]*right: 100%;[^}]*height: 6px;\s*\}/, 'the strip beside the Sign in button');
+  // (right: 100% starts it at the button's left edge), never over it. It is there under the
+  // pointer only, not for a menu that a tap opened. Where the social icons show it is as wide as
+  // the gap before them, which is the button's left margin, so it never lies over an icon.
+  assert.match(css, /\.nav-account:hover::after \{[^}]*right: 100%;[^}]*width: 0\.75rem;[^}]*height: 6px;\s*\}/, 'the strip beside the Sign in button');
+  assert.doesNotMatch(css, /\.nav-account\.open::after/, 'no strip for a menu that a tap opened');
+  assert.match(css, /\.nav-account \{\s*flex: none;\s*margin-left: 0\.75rem;\s*\}/, 'the gap before the icons is as wide as the strip');
+  const steps = css.slice(css.indexOf('/* ─── RESPONSIVE ─── */'));
+  assert.match(steps, /@media \(max-width: 79\.9375em\) \{\s*\.nav-social \{ display: none; \}[^@]*\.nav-account:hover::after \{ width: 9rem; \}[^@]*\n\}/, 'longer only at the step where the icons leave the bar');
+  assert.equal(css.split('width: 9rem;').length - 1, 1, 'and nowhere else');
+  // Both strips are for a pointer that hovers. A touch screen gives a tap that lands close to a
+  // strip to the strip, so with them there a tap low on a social icon would only close the menu.
+  const hovering = css.slice(css.indexOf('@media (hover: hover) {', css.indexOf('.nav-account-menu {')));
+  const block = hovering.slice(0, hovering.indexOf('\n}\n'));
+  assert.match(block, /\.nav-account-menu::before \{/, 'the strip under the button, only where a pointer hovers');
+  assert.match(block, /\.nav-account:hover::after \{/, 'the strip beside it, only where a pointer hovers');
+  assert.equal(css.split('.nav-account-menu::before {').length - 1, 1, 'the strip under the button is written once');
 });

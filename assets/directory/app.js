@@ -48,7 +48,8 @@ const S = {
   role: 'visitor', me: null, account: null, settings: { ready: true, email_ready: false },
   list: [], byId: new Map(), loaded: false, mine: null, loadError: '',
   view: VIEWS.includes(hashView) ? hashView : 'directory',
-  guest: { done: null },
+  // "typed" is what a visiting Brother has put in the form so far, field by field (see keepGuest).
+  guest: { done: null, typed: {} },
   q: '', filter: 'all',
   drawer: null,
   signin: { mode: store.get('last-name', '') ? 'rejoin' : 'join', note: '', done: '' },
@@ -453,6 +454,22 @@ function renderGuest() {
       ? 'You are signed in. This form is for visiting Brothers. <button type="button" class="btn link" data-act="view" data-view="directory">Back to the directory</button>'
       : 'Already a GIL brother? <button type="button" class="btn link" data-act="signin">Sign in instead</button>'}</span><span class="spacer"></span><button type="submit" class="btn primary">Send to the chapter</button></div>
   </form>`;
+  // What he had typed before he left this view (Back, Forward, a tab) goes back where it was.
+  for (const [id, value] of Object.entries(G.typed)) {
+    const field = document.getElementById(id);
+    if (!field || !el.view.contains(field)) continue;
+    if (field.type === 'checkbox') field.checked = value; else field.value = value;
+  }
+}
+
+// What a visiting Brother has typed so far, kept field by field as he types, so the form can be
+// drawn again with it. It lives in this page's memory and nowhere else: these are personal
+// details and the form is used on shared devices, so none of it goes into storage, a cookie or
+// the address. A form that was sent clears it, and so does a reload.
+function keepGuest(e) {
+  const field = e.target;
+  if (!field.id || !field.closest || !field.closest('#gc-form[data-kind="guest"]')) return;
+  S.guest.typed[field.id] = field.type === 'checkbox' ? field.checked : field.value;
 }
 
 // ---------------------------------------------------------------- messages (media team)
@@ -792,15 +809,12 @@ async function submitForm(form) {
       if (dateErr) return formError(dateErr, 'f-crossing_date');
       const res = await withBusy(form, () => api.guestSubmit(fields, ($('#f-website', form) || {}).value || ''));
       S.guest.done = res;
+      S.guest.typed = {};
       renderGuest();
       // The thank-you has taken the form's place. Focus goes to its heading, so a screen reader
-      // reads it out, and the page comes up far enough to show it.
-      viewToTop();
+      // reads it out, and the page comes to where the heading shows.
       const thanks = $('.thanks h2', el.view);
-      if (thanks) {
-        thanks.focus({ preventScroll: true });
-        if (thanks.getBoundingClientRect().bottom > window.innerHeight) thanks.scrollIntoView({ block: 'center' });
-      }
+      if (thanks) { thanks.focus({ preventScroll: true }); thanksIntoView(thanks); }
       return true;
     }
     if (kind === 'claim-record') {
@@ -993,8 +1007,10 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('input', (e) => {
   if (e.target === el.q) { S.q = e.target.value; renderMain(); return; }
   if (e.target.id === 'gc-claim-q') { S.claim.q = e.target.value; renderMe(); return; }
+  keepGuest(e);
 });
-document.addEventListener('change', (e) => { if (e.target.id === 'gc-import') readImport(e.target.files[0]); });
+// "change" as well as "input": a browser that fills a form in for its owner may send only this one.
+document.addEventListener('change', (e) => { if (e.target.id === 'gc-import') readImport(e.target.files[0]); else keepGuest(e); });
 document.addEventListener('keydown', (e) => {
   if (!S.drawer) return;
   if (e.key === 'Escape') { closeDrawer(); return; }
@@ -1030,11 +1046,32 @@ function watchNav() {
 const navHeight = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--nav-h')) || 0;
 const tabBar = () => $('#gc-bar');
 
+// How far down the page has to be for the view to start right under the nav and the tab bar.
+function viewTop() {
+  const sticky = window.matchMedia('(min-width: 901px)').matches;
+  return Math.max(0, el.layout.getBoundingClientRect().top + window.scrollY - navHeight() - (sticky ? tabBar().offsetHeight : 0));
+}
+
 // If the reader had scrolled past the top of the view, bring it back under the nav and the tab bar.
 function viewToTop() {
-  const sticky = window.matchMedia('(min-width: 901px)').matches;
-  const target = el.layout.getBoundingClientRect().top + window.scrollY - navHeight() - (sticky ? tabBar().offsetHeight : 0);
-  if (window.scrollY > target) window.scrollTo({ top: Math.max(0, target), behavior: 'auto' });
+  const target = viewTop();
+  if (window.scrollY > target) window.scrollTo({ top: target, behavior: 'auto' });
+}
+
+// The short thank-you has just taken the long form's place. The page goes to the top of the view,
+// or, if the heading would not show from there, to where the heading sits mid-screen. Where the
+// page is at this moment says nothing: Enter pressed the instant focus reached the Send button
+// catches it partway through a smooth scroll down to that button, above the view's top and still
+// moving. So this works out where the page should end up and always makes the one scroll there,
+// which takes over from a scroll that is on its way. (A jump with behavior "instant" does not:
+// Chrome lets the scroll that was on its way add one more step after the jump.)
+function thanksIntoView(heading) {
+  const lowest = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  let target = Math.min(viewTop(), lowest);
+  const box = heading.getBoundingClientRect();
+  const top = box.top + window.scrollY - target; // the heading's top once the page is there
+  if (top < navHeight() || top + box.height > window.innerHeight) target = Math.max(0, box.top + window.scrollY - (window.innerHeight - box.height) / 2);
+  window.scrollTo({ top: target, behavior: 'auto' });
 }
 
 // The visiting-Brother form was asked for by name. On a phone the masthead and the tabs can fill

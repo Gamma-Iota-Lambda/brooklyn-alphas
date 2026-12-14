@@ -54,6 +54,23 @@ const drawer = (page) => page.locator('#gc-drawer');
   assert.equal(await page.locator('.tab[aria-selected="true"]').textContent(), 'Calendar');
   assert.equal(await page.locator('#gc-req-badge').textContent(), '1');
 
+  step('Sign in on the menu, for someone already signed in, says so and leaves the view named on the address');
+  {
+    // The menu's link on this page is "#signin" alone, and a click on it is acted on directly.
+    const signinLink = () => page.evaluate(() => document.querySelector('a[href="#signin"]').click());
+    await page.locator('.tab', { hasText: 'Agenda' }).click();
+    await page.waitForSelector('.agendabar');
+    const entries = await page.evaluate(() => history.length);
+    await signinLink();
+    assert.equal(await toastSays(page, 'already signed in'), 'You are already signed in.');
+    assert.deepEqual(await page.evaluate(() => [location.hash, history.length]), ['#agenda', entries], 'a reload lands on the Agenda again, and Back has nothing new to go through');
+    assert.equal(await page.locator('.tab[aria-selected="true"]').textContent(), 'Agenda');
+    await page.locator('.tab', { hasText: 'Calendar' }).click();
+    await page.waitForSelector('.monthbar');
+    await signinLink();
+    assert.equal(await page.evaluate(() => location.hash), '', 'the Calendar is the page with nothing after its name');
+  }
+
   step('a post opens in a drawer fixed to the screen, even after scrolling');
   await page.mouse.wheel(0, 700);
   await page.waitForTimeout(400);
@@ -107,8 +124,16 @@ const drawer = (page) => page.locator('#gc-drawer');
   assert.equal(await page.locator('#gc-coverage-box').isVisible(), false, 'coverage questions wait for the tick');
   await page.check('#e-coverage');
   await drawer(page).getByRole('button', { name: 'Add event' }).click();
-  assert.equal(await page.textContent('#gc-form-err'), 'Choose what you need: photos, video, or both.');
+  assert.equal(await page.textContent('#gc-kinds-err'), 'Choose what you need: photos, video, or both.');
   assert.equal(await page.evaluate(() => `${document.activeElement.name}=${document.activeElement.value}`), 'e-kinds=photo', 'focus moves to the first box to tick');
+  // The button was clicked with the mouse, so no focus ring points at the boxes. The message sits
+  // right under them, on screen, it is announced, and it is the only message showing.
+  assert.deepEqual(await page.evaluate(() => {
+    const showing = [...document.querySelectorAll('#gc-drawer .err')].filter((p) => !p.hidden && p.getClientRects().length);
+    const at = showing[0].getBoundingClientRect(), body = document.querySelector('#gc-drawer .dbody').getBoundingClientRect();
+    const boxes = document.querySelector('#gc-coverage-box .checks').getBoundingClientRect();
+    return { showing: showing.map((p) => `${p.id}, role ${p.getAttribute('role')}`), onScreen: at.top >= body.top && at.bottom <= body.bottom + 1 && at.bottom <= innerHeight, underTheBoxes: at.top >= boxes.bottom && at.top - boxes.bottom < 40 };
+  }), { showing: ['gc-kinds-err, role alert'], onScreen: true, underTheBoxes: true });
   await page.check('input[name="e-kinds"][value="photo"]');
   await page.check('input[name="e-kinds"][value="video"]');
   await page.fill('#e-note', 'Example note: the awards and a group photo.');
@@ -511,11 +536,12 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.waitForSelector('.empty h2:has-text("Sign in to see the calendar")');
   await shot(page, 'flow-visitor-private');
   // The Sign in menu on every page links to calendar.html#signin. On this page the link is
-  // "#signin" alone, so it arrives as a change of hash, and it has to work twice in a row.
+  // "#signin" alone, so it arrives as a change of hash, and it has to work twice in a row. The
+  // page was on the Agenda, and the address goes back to saying so.
   for (const time of ['the first time', 'the second time']) {
     await page.evaluate(() => { location.hash = 'signin'; });
     await drawer(page).locator('#gc-form').waitFor();
-    assert.equal(await page.evaluate(() => location.hash), '', `"#signin" comes off the address, ${time}`);
+    assert.equal(await page.evaluate(() => location.hash), '#agenda', `"#signin" comes off the address and the view's name goes back on, ${time}`);
     await page.keyboard.press('Escape');
     await drawer(page).waitFor({ state: 'hidden' });
   }

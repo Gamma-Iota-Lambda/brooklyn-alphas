@@ -1423,6 +1423,7 @@ function eventForm(data) {
       <label class="tick"><input type="checkbox" id="e-coverage" name="e-coverage"${pre.coverage ? ' checked' : ''}><span>We need the media committee to shoot this event.</span></label>
       <div class="covbox" id="gc-coverage-box"${pre.coverage ? '' : ' hidden'}>
         ${checksHTML('e-kinds', 'What do you need?', COVERAGE, pre.coverageKinds)}
+        <p class="err" id="gc-kinds-err" role="alert" hidden></p>
         ${fieldHTML('e-note', 'What should they capture?', areaHTML('e-note', pre.coverageNote, 'maxlength="800" class="ta-mid"'), 'For example: the award presentation, a group photo, and short clips for a reel.')}
         <p class="hint">The media team gets an email and assigns someone.</p>
       </div>
@@ -1816,11 +1817,19 @@ function collectEvent(form) {
     coverage, coverageKinds: coverage ? fd.getAll('e-kinds').map(String) : [], coverageNote: coverage ? v('e-note') : ''
   };
 }
+// Shows a form's message and moves focus to the field it is about. The message goes at the end of
+// the form, or in a place of its own beside the field (errId): the event form has one under its
+// Photos and Video boxes, since the end of that form is off screen from there. One message shows
+// at a time, and one that sits beside its field is brought on screen with it.
 function formError(msg, focusId, errId = 'gc-form-err') {
+  for (const other of el.drawer.querySelectorAll('#gc-form-err, #gc-kinds-err')) {
+    if (other.id !== errId) { other.hidden = true; other.textContent = ''; }
+  }
   const err = $('#' + errId, el.drawer);
   if (err) { err.textContent = msg; err.hidden = false; }
   const f = focusId && $('#' + focusId, el.drawer);
   if (f) f.focus();
+  if (err && errId !== 'gc-form-err') err.scrollIntoView({ block: 'nearest' });
 }
 function badUrl(...pairs) {
   for (const [id, val] of pairs) if (val && !safeUrl(val)) return id;
@@ -1876,8 +1885,8 @@ async function submitEvent(form) {
   if (d.contactName.length > 80) return formError('Keep your name under 80 characters.', 'e-name');
   if (d.details.length > 2000) return formError('Keep the details under 2,000 characters.', 'e-details');
   if (d.link && (!/^https?:\/\/\S+$/i.test(d.link) || !safeUrl(d.link))) return formError('Links need to start with https://.', 'e-link');
-  if (d.coverage && !d.coverageKinds.length) return formError('Choose what you need: photos, video, or both.', 'e-kinds-first');
-  if (d.coverageKinds.some((k) => !COV[k])) return formError('Choose photos or video from the list.', 'e-kinds-first');
+  if (d.coverage && !d.coverageKinds.length) return formError('Choose what you need: photos, video, or both.', 'e-kinds-first', 'gc-kinds-err');
+  if (d.coverageKinds.some((k) => !COV[k])) return formError('Choose photos or video from the list.', 'e-kinds-first', 'gc-kinds-err');
   if (d.coverageNote.length > 800) return formError('Keep the note for the media committee under 800 characters.', 'e-note');
   const existing = form.dataset.id ? S.eventsById.get(form.dataset.id) : null;
   // A chair's events start today or later; an event already on a past date can keep it.
@@ -1885,6 +1894,8 @@ async function submitEvent(form) {
   let saved;
   try { saved = await withBusy(form, () => api.saveEvent(d, existing ? { id: existing.id } : {})); } catch (e) {
     if (existing && EVENT_GONE.test(e.message || '')) { toast(e.message); return dropEvent(existing.id); }
+    // The database has no events tables yet, and the form went out before the page found that out.
+    if (NOT_SET_UP.test(e.message || '')) return eventsNotSetUp();
     return formError(e.message);
   }
   const e = upsertEvent(saved);
@@ -1920,10 +1931,14 @@ async function deleteEvent(id) {
 async function assignItem(kind, id, button) {
   const pick = $('#gc-assign-who', el.drawer), noteBox = $('#gc-assign-note', el.drawer);
   if (!isStaff() || !pick) return;
+  if (!pick.value) { toast('Choose someone to assign.'); pick.focus(); return; }
   const [personKind, personId] = pick.value.split(':');
-  const person = (S.team || []).find((x) => x.kind === personKind && x.id === personId);
-  if (!person) { toast('Choose someone to assign.'); pick.focus(); return; }
-  const note = noteBox ? noteBox.value.trim() : '';
+  // The picker can be older than the list: it is left alone while someone is chosen in it, and he
+  // may have come off the media committee since. The choice is sent all the same, and the answer
+  // says what happened to him. When he is not in the list, or the answer says he cannot be
+  // assigned, the list is read again and the picker redrawn, with the note that was typed kept.
+  const listed = (S.team || []).find((x) => x.kind === personKind && x.id === personId);
+  const typed = noteBox ? noteBox.value : '', note = typed.trim();
   if (note.length > 300) { toast('Keep the note under 300 characters.'); noteBox.focus(); return; }
   if (button) button.disabled = true;
   let res;
@@ -1931,19 +1946,47 @@ async function assignItem(kind, id, button) {
     toast(e.message);
     if (button) button.disabled = false;
     if (kind === 'event' && EVENT_GONE.test(e.message || '')) dropEvent(id);
+    else if (!listed || PERSON_GONE.test(e.message || '')) await redrawPicker(kind, id, typed);
     return;
   }
   setAssignments([...S.assignments.filter((a) => a.id !== res.assignment.id), res.assignment]);
-  const own = isMyAssignment(normAssign(res.assignment));
-  toast(own ? 'Assigned to you.' : res.emailed ? `Assigned to ${person.name}. He gets an email.`
+  const given = normAssign(res.assignment), person = listed || { name: given.name, hasEmail: true };
+  toast(isMyAssignment(given) ? 'Assigned to you.' : res.emailed ? `Assigned to ${person.name}. He gets an email.`
     : person.hasEmail ? `Assigned to ${person.name}. No email went out, so let him know.` : `Assigned to ${person.name}. No email on file, so let him know.`);
+  if (!listed) await loadTeam();
   afterAssignChange();
 }
 
+// Reads the list of people again and redraws the picker of the post or event that is open, with
+// the note that was typed still in its box. PERSON_GONE is what the database, or the demo, says
+// about someone who cannot be assigned any more.
+const PERSON_GONE = /^That person is no longer on the list\.$| is not on the media committee\. Add him in Manage access first\.$/;
+async function redrawPicker(kind, id, typed) {
+  await loadTeam();
+  if (!S.drawer || S.drawer.type !== kind || S.drawer.data !== id) return;
+  drawDrawer(false);
+  const noteBox = $('#gc-assign-note', el.drawer);
+  if (noteBox) noteBox.value = typed;
+  holdAssign();
+  const next = $('#gc-assign-who', el.drawer) || $('#gc-drawer-title', el.drawer);
+  if (next) next.focus();
+}
+
+const ASSIGNMENT_GONE = /^That assignment is no longer there\.$/;
 async function unassignItem(assignmentId) {
   const a = S.assignments.find((x) => x.id === assignmentId);
   if (!isStaff() || !a) return;
-  try { await api.unassign(assignmentId); } catch (e) { toast(e.message); return; }
+  try { await api.unassign(assignmentId); } catch (e) {
+    toast(e.message);
+    // Someone else took it back first, or removed the event. It comes off this page too, and a
+    // refresh takes away an event that is gone.
+    if (ASSIGNMENT_GONE.test(e.message || '')) {
+      setAssignments(S.assignments.filter((x) => x.id !== assignmentId));
+      afterAssignChange();
+      quietRefresh(true);
+    }
+    return;
+  }
   setAssignments(S.assignments.filter((x) => x.id !== assignmentId));
   toast(`${a.name} no longer has this one.`);
   afterAssignChange();
@@ -2619,6 +2662,16 @@ async function loadTeam() {
 // has no events tables yet (the page can go out before its migration runs) turns the events side of
 // the page off until they are there.
 const NOT_SET_UP = /could not find the (table|function)|does not exist|schema cache/i;
+// Turns the events side of the page off. An event form open at that moment closes and says why.
+function eventsNotSetUp() {
+  const was = S.eventsOff, form = !!S.drawer && S.drawer.type === 'event-edit';
+  S.eventsOff = true; setEvents([], false); setAssignments([]); S.team = null;
+  if (was && !form) return;
+  // Drawn again now, not when the slower reads finish, so nothing about events lingers. The page
+  // is drawn before the form closes, so focus goes to something that is still there.
+  render();
+  if (form) { closeDrawer(); toast('Events are not set up on this calendar yet.'); }
+}
 let eventsWarned = false;
 async function loadEvents() {
   try {
@@ -2627,13 +2680,7 @@ async function loadEvents() {
     setEvents(events);
     setAssignments(assignments);
   } catch (e) {
-    if (NOT_SET_UP.test(e.message || '')) {
-      const was = S.eventsOff;
-      S.eventsOff = true; setEvents([], false); setAssignments([]); S.team = null;
-      // Drawn again now, not when the slower reads finish, so nothing about events lingers.
-      if (!was) { if (S.drawer && S.drawer.type === 'event-edit') closeDrawer(); render(); }
-      return;
-    }
+    if (NOT_SET_UP.test(e.message || '')) return eventsNotSetUp();
     console.warn('Events could not load', e);
     if (!S.loaded.events && !eventsWarned) { eventsWarned = true; toast('Events could not load. Reload the page to try again.'); }
     return;
@@ -2706,11 +2753,12 @@ async function quietRefresh(force) {
 }
 
 // "#signin" on the address asks for the sign-in drawer: the Sign in menu on every page links to
-// calendar.html#signin. It comes off the address once handled. On this page the menu's link is
-// "#signin" alone, and a click on it is acted on directly (see boot), so it never reaches the
-// address and Back still leaves the page in one press.
+// calendar.html#signin. It comes off the address once handled, and the view on screen keeps its
+// name there (calendar.html#agenda), so a reload lands on the same view. On this page the menu's
+// link is "#signin" alone, and a click on it is acted on directly (see boot), so it never reaches
+// the address and Back still leaves the page in one press.
 function signinFromHash() {
-  try { history.replaceState(null, '', location.pathname + location.search); } catch { /* file:// previews */ }
+  try { history.replaceState(null, '', location.pathname + location.search + (S.view === 'calendar' ? '' : '#' + S.view)); } catch { /* file:// previews */ }
   if (S.role !== 'visitor') toast('You are already signed in.');
   else if (!S.drawer || S.drawer.type !== 'signin') openDrawer('signin', null, null);
 }

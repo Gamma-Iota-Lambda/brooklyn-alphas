@@ -392,13 +392,26 @@
     });
     // Escape closes the phone menu and puts focus back on the menu button. While that menu is
     // open, Tab goes round inside it and never into the page behind it. Escape also closes a
-    // dropdown in the bar.
+    // dropdown in the bar, whatever holds it open. Focus goes to that dropdown's own label, and
+    // the menu stays shut until focus leaves the dropdown ("shut"). A menu the pointer was
+    // holding open stays shut until the pointer leaves ("shut-hover"). style.css reads both.
+    const dropdowns = document.querySelectorAll('#main-nav .nav-dropdown');
+    dropdowns.forEach(d => {
+      d.addEventListener('focusout', e => { if (!d.contains(e.relatedTarget)) d.classList.remove('shut'); });
+      d.addEventListener('mouseleave', () => d.classList.remove('shut-hover'));
+    });
     document.addEventListener('keydown', e => {
       const menuOpen = mobileMenu.classList.contains('open');
       if (e.key === 'Escape' && menuOpen) { hamburger.click(); hamburger.focus(); return; }
       if (e.key === 'Escape') {
-        document.querySelectorAll('#main-nav .nav-dropdown.open').forEach(d => d.classList.remove('open'));
-        if (e.target.closest && e.target.closest('#main-nav .nav-dropdown')) e.target.blur();
+        const at = e.target.closest && e.target.closest('#main-nav .nav-dropdown');
+        // Focus moves before the menu is hidden: a link in a hidden menu cannot keep it.
+        if (at) at.querySelector(':scope > a').focus();
+        dropdowns.forEach(d => {
+          d.classList.remove('open');
+          if (d === at) d.classList.add('shut');
+          if (d.matches(':hover')) d.classList.add('shut-hover');
+        });
         return;
       }
       if (e.key !== 'Tab' || !menuOpen) return;
@@ -414,8 +427,11 @@
       const inside = e.target.closest && e.target.closest('#main-nav .nav-dropdown');
       document.querySelectorAll('#main-nav .nav-dropdown.open').forEach(d => { if (d !== inside) d.classList.remove('open'); });
       const label = inside && e.target.closest('#main-nav .nav-dropdown > a');
-      // The label of a menu that is still shut as the finger comes down.
-      firstTap = label && getComputedStyle(inside.querySelector('.nav-dropdown-menu')).visibility !== 'visible' ? label : null;
+      // The label of a menu that nothing holds open as the finger comes down. Whether the menu
+      // can still be seen does not say: it takes a quarter of a second to fade after it closes.
+      firstTap = label && !inside.matches('.open, :hover:not(.shut-hover), :focus-within:not(.shut)') ? label : null;
+      // A tap or a click is a fresh start for a menu that Escape shut under the pointer.
+      dropdowns.forEach(d => d.classList.remove('shut-hover'));
     }, true);
     document.addEventListener('click', e => {
       const label = e.target.closest && e.target.closest('#main-nav .nav-dropdown > a');
