@@ -1290,8 +1290,13 @@ function refreshDrawer() {
   if (drawerSnap() === S.drawer.snap || el.drawer.querySelector('[data-pending]')) return;
   // The redraw replaces whatever had focus. It goes back to the same control, or to the panel's
   // title when that control is gone or has no id, so a keyboard user is not left on the page behind.
+  // It also starts the panel's scrolling part at the top again, so that goes back to where it
+  // was: the control that gets focus is then still in sight.
   const held = el.drawer.contains(document.activeElement) ? document.activeElement : null;
+  const body = $('.dbody', el.drawer), scrolledTo = body ? body.scrollTop : 0;
   drawDrawer(false);
+  const redrawn = $('.dbody', el.drawer);
+  if (redrawn && scrolledTo) redrawn.scrollTop = scrolledTo;
   if (held && !el.drawer.contains(document.activeElement)) {
     const next = (held.id && el.drawer.querySelector('#' + CSS.escape(held.id))) || $('#gc-drawer-title', el.drawer);
     if (next) next.focus({ preventScroll: true });
@@ -2620,9 +2625,11 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Tab') {
     const f = [...el.drawer.querySelectorAll('button,input,select,textarea,a[href],[tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent !== null);
     if (!f.length) return;
-    const first = f[0], last = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    const first = f[0], last = f[f.length - 1], at = document.activeElement;
+    // Shift+Tab goes round from the first control, and also from the panel's title or anything
+    // else in the panel that Tab does not stop on: the next stop back would be the page behind.
+    if (e.shiftKey && (at === first || (el.drawer.contains(at) && !f.includes(at)))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
   }
 });
 let lastNarrow = narrow();

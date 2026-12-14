@@ -60,6 +60,9 @@ async function open(name, viewport, path = '/calendar.html') {
   page.on('console', (m) => {
     if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(`${name}: ${m.text()}`);
   });
+  // Nothing outside this machine is asked for. The home page embeds the newsletter from another
+  // host; that and anything like it is dropped. Fonts and the tag manager get an empty answer.
+  await page.route((url) => url.hostname !== 'localhost', (r) => r.abort());
   await page.route(/fonts\.googleapis\.com|fonts\.gstatic\.com|googletagmanager\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
   opened.push({ name, page });
   await page.goto(`${server.origin}${path}`);
@@ -284,6 +287,7 @@ step('in a second tab, what another login changed arrives without a reload: some
   }
   const tab = await media.ctx.newPage();
   tab.on('pageerror', (e) => errors.push(`second tab: ${e.message}`));
+  await tab.route((url) => url.hostname !== 'localhost', (r) => r.abort());
   await tab.route(/fonts\.googleapis\.com|fonts\.gstatic\.com|googletagmanager\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
   await tab.goto(`${server.origin}/calendar.html`);
   await ready(tab);
@@ -360,16 +364,29 @@ step('in a second tab, what another login changed arrives without a reload: some
   // committee elsewhere and comes off again, and each change redraws the picker. The tab's clock
   // only goes forward, so these refreshes are later than the ones above.
   const listsMarcus = () => [...document.querySelectorAll('#gc-assign-who option')].some((o) => /Marcus Reed/.test(o.textContent));
+  // The window is made short, so the panel scrolls, and the panel is scrolled to its end. The
+  // redraw leaves it there: the control that gets focus back is still in sight.
+  const size = tab.viewportSize();
+  await tab.setViewportSize({ width: size.width, height: 340 });
   await tab.focus('#gc-assign-who');
+  const scrolled = () => tab.evaluate(() => { const body = document.querySelector('#gc-drawer .dbody'); return [body.scrollTop, document.querySelector('#gc-assign-who').getBoundingClientRect().bottom <= window.innerHeight]; });
+  await tab.evaluate(() => { const body = document.querySelector('#gc-drawer .dbody'); body.scrollTop = body.scrollHeight; });
+  const was = await scrolled();
+  assert.ok(was[0] > 0 && was[1], `the panel is scrolled and the picker is in sight: ${was}`);
   await server.sql(`update public.cal_members set media = true where display_name = 'Marcus Reed'`);
   await refreshed(6);
   await tab.waitForFunction(listsMarcus);
   assert.equal(await tab.evaluate(() => document.activeElement.id), 'gc-assign-who', 'focus is still on the picker after the panel was redrawn');
+  assert.deepEqual(await scrolled(), was, 'and the panel is where it was scrolled to, with the picker in sight');
+  await tab.setViewportSize(size);
   await D(tab).locator('.dhead [data-act="close"]').focus();
   await server.sql(`update public.cal_members set media = false where display_name = 'Marcus Reed'`);
   await refreshed(8);
   await tab.waitForFunction(() => ![...document.querySelectorAll('#gc-assign-who option')].some((o) => /Marcus Reed/.test(o.textContent)));
   assert.equal(await tab.evaluate(() => document.activeElement.id), 'gc-drawer-title', 'from a control with no name of its own, focus goes to the panel title, not the page behind');
+  // Shift+Tab from the title goes round to the panel's last control, never to the page behind.
+  await tab.keyboard.press('Shift+Tab');
+  assert.deepEqual(await tab.evaluate(() => { const at = document.activeElement; return [!!at.closest('#gc-drawer'), at.tagName]; }), [true, 'BUTTON'], 'Shift+Tab from the title stays in the panel');
   await tab.keyboard.press('Escape');
   await closed(tab);
 

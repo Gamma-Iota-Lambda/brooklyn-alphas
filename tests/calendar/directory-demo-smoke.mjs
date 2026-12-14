@@ -179,6 +179,7 @@ const guestForm = '#gc-view #gc-form[data-kind="guest"]';
   await page.waitForTimeout(400);
   assert.equal(await menuShows(), true, 'the menu opens again once focus has left and come back');
   await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
   // Tab straight after Escape, from a row of the menu: the menu is gone at once, so focus goes to
   // the next stop in the bar and is not dropped a moment later.
   await page.keyboard.press('Tab');
