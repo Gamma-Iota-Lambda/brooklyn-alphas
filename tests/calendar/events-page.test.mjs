@@ -290,7 +290,7 @@ test('the demo refuses what the database refuses, in the same words', async () =
     ['removing an event that is gone', 'staff', (api, x) => api.deleteEvent(x.missing), 'That event no longer exists.'],
     // The media committee and assignments.
     ['a chair marks the media committee', 'chair', (api, x) => api.setMedia(x.brother, true), STAFF_ONLY],
-    ['marking a Brother who is gone', 'staff', (api, x) => api.setMedia(x.missing, true), 'That brother is no longer on the list.'],
+    ['marking a Brother who is gone', 'staff', (api, x) => api.setMedia(x.missing, true), 'That Brother is no longer on the list.'],
     ['a chair asks who can be assigned', 'chair', (api) => api.assignable(), STAFF_ONLY],
     ['a Brother on the media committee assigns', 'media', (api, x) => api.assign({ kind: 'event', id: x.staffEvent, personKind: 'member', personId: x.marked }), STAFF_ONLY],
     ['assigning something that is not a post or an event', 'staff', (api, x) => api.assign({ kind: 'request', id: x.post, personKind: 'member', personId: x.marked }), 'Choose a post or an event.'],

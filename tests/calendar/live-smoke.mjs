@@ -127,7 +127,7 @@ await home.page.locator('#main-nav .nav-account-menu a[href="calendar.html#signi
 await home.page.waitForURL(/calendar\.html/);
 await ready(home.page);
 await home.page.waitForSelector('#gc-drawer:not([hidden]) .modes');
-assert.equal(new URL(home.page.url()).hash, '', 'the #signin hash is cleared');
+assert.equal(new URL(home.page.url()).hash, '#calendar', 'the #signin hash is gone and the view on screen is named instead');
 await home.ctx.close();
 
 // ------------------------------------------------------------------ media team
@@ -354,6 +354,22 @@ step('in a second tab, what another login changed arrives without a reload: some
   await tab.waitForFunction(() => !document.querySelector('#gc-drawer .assignee'));
   assert.equal(await secondRow.locator('.yours').count(), 0, 'the row no longer says it is his');
   assert.match(await D(tab).locator('#gc-assigned').innerText(), /No one yet\./);
+
+  // A refresh that redraws the open panel leaves keyboard focus in it: on the same control, or on
+  // the panel's title when the control had no name of its own. Marcus goes back on the media
+  // committee elsewhere and comes off again, and each change redraws the picker. The tab's clock
+  // only goes forward, so these refreshes are later than the ones above.
+  const listsMarcus = () => [...document.querySelectorAll('#gc-assign-who option')].some((o) => /Marcus Reed/.test(o.textContent));
+  await tab.focus('#gc-assign-who');
+  await server.sql(`update public.cal_members set media = true where display_name = 'Marcus Reed'`);
+  await refreshed(6);
+  await tab.waitForFunction(listsMarcus);
+  assert.equal(await tab.evaluate(() => document.activeElement.id), 'gc-assign-who', 'focus is still on the picker after the panel was redrawn');
+  await D(tab).locator('.dhead [data-act="close"]').focus();
+  await server.sql(`update public.cal_members set media = false where display_name = 'Marcus Reed'`);
+  await refreshed(8);
+  await tab.waitForFunction(() => ![...document.querySelectorAll('#gc-assign-who option')].some((o) => /Marcus Reed/.test(o.textContent)));
+  assert.equal(await tab.evaluate(() => document.activeElement.id), 'gc-drawer-title', 'from a control with no name of its own, focus goes to the panel title, not the page behind');
   await tab.keyboard.press('Escape');
   await closed(tab);
 

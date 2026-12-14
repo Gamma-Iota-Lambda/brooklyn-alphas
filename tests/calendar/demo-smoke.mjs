@@ -68,7 +68,7 @@ const drawer = (page) => page.locator('#gc-drawer');
     await page.locator('.tab', { hasText: 'Calendar' }).click();
     await page.waitForSelector('.monthbar');
     await signinLink();
-    assert.equal(await page.evaluate(() => location.hash), '', 'the Calendar is the page with nothing after its name');
+    assert.equal(await page.evaluate(() => location.hash), '#calendar', 'the Calendar keeps its name too, so a phone reloads onto it and not onto the Agenda');
   }
 
   step('a post opens in a drawer fixed to the screen, even after scrolling');

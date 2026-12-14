@@ -598,7 +598,7 @@ export class DemoApi {
   async setMedia(memberId, on) {
     this.requireStaff();
     const m = this.state.members.find((x) => x.id === memberId);
-    if (!m) throw new Error('That brother is no longer on the list.');
+    if (!m) throw new Error('That Brother is no longer on the list.');
     m.media = !!on;
     this.save();
     return { role: m.chair ? 'chair' : 'member', name: m.name, member_id: m.id, committee: m.committee, media: m.media };

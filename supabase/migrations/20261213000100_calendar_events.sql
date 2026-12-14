@@ -740,7 +740,7 @@ begin
   where id = p_member_id
   returning * into m;
   if not found then
-    raise exception 'That brother is no longer on the list.';
+    raise exception 'That Brother is no longer on the list.';
   end if;
   return cal_private.member_json(m);
 end;

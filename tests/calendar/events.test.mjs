@@ -512,7 +512,7 @@ test('the media committee: the media team marks Brothers, the list says who is o
     await assert.rejects(() => h.rpc(who, 'cal_set_media', { p_member_id: who.memberId, p_media: true }), { message: 'Only the media team can do that.' });
     await assert.rejects(() => h.rpc(who, 'cal_assignable'), { message: 'Only the media team can do that.' });
   }
-  await assert.rejects(() => h.rpc(eugene, 'cal_set_media', { p_member_id: randomUUID(), p_media: true }), { message: 'That brother is no longer on the list.' });
+  await assert.rejects(() => h.rpc(eugene, 'cal_set_media', { p_member_id: randomUUID(), p_media: true }), { message: 'That Brother is no longer on the list.' });
 
   const made = await h.rpc1(eugene, 'cal_set_media', { p_member_id: chris.memberId, p_media: true });
   const marked = { role: 'member', name: 'Chris Gooding', member_id: chris.memberId, committee: 'Education', media: true };

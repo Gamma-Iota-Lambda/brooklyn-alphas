@@ -1288,7 +1288,14 @@ function refreshDrawer() {
   const item = drawerItem();
   if (!item) { closeDrawer(); toast(type === 'post' ? 'That post was removed.' : type === 'event' ? 'That event was removed.' : type === 'social' ? 'That post is no longer in the results.' : 'That request was removed.'); return; }
   if (drawerSnap() === S.drawer.snap || el.drawer.querySelector('[data-pending]')) return;
+  // The redraw replaces whatever had focus. It goes back to the same control, or to the panel's
+  // title when that control is gone or has no id, so a keyboard user is not left on the page behind.
+  const held = el.drawer.contains(document.activeElement) ? document.activeElement : null;
   drawDrawer(false);
+  if (held && !el.drawer.contains(document.activeElement)) {
+    const next = (held.id && el.drawer.querySelector('#' + CSS.escape(held.id))) || $('#gc-drawer-title', el.drawer);
+    if (next) next.focus({ preventScroll: true });
+  }
 }
 
 function drawDrawer(focus) {
@@ -2754,11 +2761,12 @@ async function quietRefresh(force) {
 
 // "#signin" on the address asks for the sign-in drawer: the Sign in menu on every page links to
 // calendar.html#signin. It comes off the address once handled, and the view on screen keeps its
-// name there (calendar.html#agenda), so a reload lands on the same view. On this page the menu's
+// name there (calendar.html#agenda, calendar.html#calendar), the way a tab writes it, so a reload
+// lands on the same view on any size of screen. On this page the menu's
 // link is "#signin" alone, and a click on it is acted on directly (see boot), so it never reaches
 // the address and Back still leaves the page in one press.
 function signinFromHash() {
-  try { history.replaceState(null, '', location.pathname + location.search + (S.view === 'calendar' ? '' : '#' + S.view)); } catch { /* file:// previews */ }
+  try { history.replaceState(null, '', location.pathname + location.search + '#' + S.view); } catch { /* file:// previews */ }
   if (S.role !== 'visitor') toast('You are already signed in.');
   else if (!S.drawer || S.drawer.type !== 'signin') openDrawer('signin', null, null);
 }
