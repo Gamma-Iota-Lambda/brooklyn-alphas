@@ -404,6 +404,7 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.waitForFunction(() => /Example Brother/.test(document.querySelector('.who')?.textContent || ''));
   assert.equal(await page.locator('.tab[data-view="requests"]').isHidden(), true, 'no Requests tab for brothers');
   assert.equal(await page.locator('.tab[data-view="results"]').isHidden(), true, 'no Results tab for brothers');
+  assert.equal(await page.locator('.tab[data-view="playbook"]').isHidden(), true, 'no Playbook tab for brothers');
   assert.equal(await page.locator('#gc-actions').getByRole('button', { name: 'Request a post' }).count(), 0);
   assert.match(await page.textContent('#gc-rail'), /Requests come from committee chairs/);
   assert.equal(await page.locator('[data-act="add-post"]').count(), 0, 'brothers cannot add posts');
@@ -430,6 +431,7 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.locator('.demo .seg', { hasText: 'Chair' }).click();
   await page.waitForFunction(() => /Example Chair/.test(document.querySelector('.who')?.textContent || ''));
   assert.equal(await page.locator('.tab[data-view="results"]').isHidden(), true, 'no Results tab for chairs');
+  assert.equal(await page.locator('.tab[data-view="playbook"]').isHidden(), true, 'no Playbook tab for chairs');
   await page.locator('.tab', { hasText: 'Requests' }).click();
   assert.equal(await page.locator('.req .yours').count(), 1);
   await page.locator('#gc-view').getByRole('button', { name: 'Request a post' }).click();
@@ -513,6 +515,7 @@ const drawer = (page) => page.locator('#gc-drawer');
   assert.equal(await page.locator('[data-act="add-post"], [data-act="add-event"], [data-act="access"]').count(), 0);
   assert.equal(await page.locator('.tab[data-view="requests"]').isHidden(), true);
   assert.equal(await page.locator('.tab[data-view="results"]').isHidden(), true);
+  assert.equal(await page.locator('.tab[data-view="playbook"]').isHidden(), true, 'the playbook is for media team logins only');
   assert.match(await page.textContent('#gc-mine'), /Smoke test event/);
   assert.match(await page.locator('#gc-work [data-work="cover"]').innerText(), /Needs coverage\s*1/, 'he sees what still needs someone');
   await page.locator('#gc-work [data-work="mine"]').click();
@@ -579,6 +582,38 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.locator('.tab', { hasText: 'How it works' }).click();
   await page.waitForSelector('.guide h2');
   await shot(page, 'flow-guide', { fullPage: true });
+
+  step('playbook: the media team adds the PDF, opens it, and replaces it');
+  {
+    const pdf = (words) => Buffer.from(`%PDF-1.4\n% ${words}\n%%EOF\n`);
+    const reads = (link, words) => page.evaluate(async ([u, w]) => (await (await fetch(u)).text()).includes(w), [link, words]);
+    await page.locator('.tab', { hasText: 'Playbook' }).click();
+    await page.waitForSelector('.pbook .empty');
+    assert.match(await page.locator('.pbook').innerText(), /Media team only[\s\S]*No playbook here yet/i);
+    await page.setInputFiles('#gc-playbook-file', { name: 'playbook.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from('not a pdf') });
+    await page.waitForSelector('.pbook [role="alert"]');
+    assert.match(await page.locator('.pbook [role="alert"]').innerText(), /playbook\.docx isn't a PDF/);
+    assert.equal(await page.locator('.pbook-file').count(), 0);
+    // The button opens the computer's file picker.
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.pbook').getByRole('button', { name: 'Add the PDF' }).click()]);
+    await chooser.setFiles({ name: 'GIL Media Infrastructure Playbook.pdf', mimeType: 'application/pdf', buffer: pdf('first edition') });
+    assert.match(await toastSays(page, 'Playbook added'), /The media team can open it from this tab/);
+    await page.waitForSelector('.pbook-file');
+    assert.match(await page.locator('.pbook-file').innerText(), /Media Infrastructure Playbook\s+1 KB · Added October 13, 2026/);
+    assert.equal(await page.locator('.pbook [role="alert"]').count(), 0, 'the earlier message is gone');
+    const openLink = page.locator('.pbook-file a', { hasText: 'Open the playbook' });
+    const first = await openLink.getAttribute('href');
+    assert.match(first, /^blob:/);
+    assert.equal(await openLink.getAttribute('target'), '_blank');
+    assert.equal(await reads(first, 'first edition'), true, 'the link opens the file that was added');
+    assert.equal(await page.locator('.pbook-file a[download]').getAttribute('download'), 'GIL Media Infrastructure Playbook.pdf');
+    await shot(page, 'flow-playbook');
+    await page.setInputFiles('#gc-playbook-file', { name: 'second edition.pdf', mimeType: 'application/pdf', buffer: pdf('second edition') });
+    assert.match(await toastSays(page, 'Playbook replaced'), /sees the new file now/);
+    await page.waitForFunction((old) => { const a = document.querySelector('.pbook-file a.primary'); return !!a && a.getAttribute('href') !== old; }, first);
+    assert.equal(await reads(await openLink.getAttribute('href'), 'second edition'), true);
+    assert.equal(await page.locator('.pbook').getByRole('button', { name: 'Replace the file' }).isEnabled(), true);
+  }
 
   step('results: connected accounts, numbers, and charts with a readout');
   await page.locator('.tab', { hasText: 'Results' }).click();
@@ -736,10 +771,39 @@ const drawer = (page) => page.locator('#gc-drawer');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll');
   await shot(page, 'phone-results', { fullPage: true });
 
+  step('phone: the playbook fits the screen, empty and with its file');
+  await page.locator('.tab', { hasText: 'Playbook' }).click();
+  await page.waitForSelector('.pbook .empty');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll');
+  await page.setInputFiles('#gc-playbook-file', { name: 'playbook.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF\n') });
+  await page.waitForSelector('.pbook-file');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll');
+  await shot(page, 'phone-playbook', { fullPage: true });
+
   step('phone: the site menu still opens');
   await page.click('#hamburger');
   await page.waitForSelector('#mobile-menu.open');
   await page.click('#mobile-close');
+  await ctx.close();
+}
+
+// ------------------------------------------------------------------ the Playbook tab's address
+{
+  const { ctx, page } = await open({ width: 1280, height: 800 });
+  step("playbook: the tab's address opens it for the media team, and opens the calendar for a brother");
+  await page.goto(`${BASE}/calendar.html#playbook`);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.pbook .empty');
+  assert.equal(await page.locator('.tab[aria-selected="true"]').textContent(), 'Playbook');
+  await page.locator('.demo .seg', { hasText: 'Brother' }).click();
+  await page.waitForFunction(() => /Example Brother/.test(document.querySelector('.who')?.textContent || ''));
+  assert.equal(await page.locator('.pbook').count(), 0, 'the view goes when the tab does');
+  assert.equal(await page.locator('.tab[aria-selected="true"]').textContent(), 'Calendar');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('#gc-view .monthbar');
+  assert.equal(await page.locator('.pbook').count(), 0);
+  assert.equal(await page.locator('.tab[data-view="playbook"]').isHidden(), true);
+  assert.deepEqual(errors, [], 'no browser errors');
   await ctx.close();
 }
 
@@ -779,4 +843,4 @@ const drawer = (page) => page.locator('#gc-drawer');
 await browser.close();
 await server.close();
 if (errors.length) { console.error('Browser errors:\n' + errors.join('\n')); process.exit(1); }
-console.log('Demo mode passed: media team, chair, media committee, brother, and visitor at desktop and phone widths, events with coverage and assignments, and the Results tab.');
+console.log('Demo mode passed: media team, chair, media committee, brother, and visitor at desktop and phone widths, events with coverage and assignments, the Results tab, and the Playbook tab.');

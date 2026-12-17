@@ -556,6 +556,14 @@
 .gc .multiple-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .gc .multiple-head b { font-size: 22px; font-weight: 600; line-height: 1.1; }
 
+/* media playbook: one PDF, for the media team */
+.gc .pbook-file { max-width: 760px; }
+.gc .pbook-top { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.gc .pbook-top > div { min-width: 0; }
+.gc .pbook-top h3 { font-size: 17px; }
+.gc .pbook .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.gc .pbook .empty .hint { margin-top: 4px; }
+
 /* charts: thin marks, hairline grid, values in text colors */
 .gc .viz { position: relative; width: 100%; }
 .gc .viz-svg { display: block; overflow: visible; }

@@ -1,13 +1,14 @@
 // GIL content calendar: the page behind calendar.html.
-// Renders the month board, agenda, requests, results, and guide, plus the drawers for posts, events,
-// requests, platform posts, sign-in, and managing access. The calendar holds two kinds of entry:
+// Renders the month board, agenda, requests, results, the media team's playbook, and guide, plus
+// the drawers for posts, events, requests, platform posts, sign-in, and managing access. The
+// calendar holds two kinds of entry:
 // posts (what goes out on @gil1906) and events (what the chapter is doing, added by committee chairs
 // and the media team, with a way to ask the media committee to shoot them). Posts and event coverage
 // can be assigned to people on the media committee. With Supabase settings in config.js it runs live
 // (api-live.js); without them it runs the demo (api-demo.js), which keeps everything in this browser.
 import {
   LEAD_DAYS, CONTACT, CATS, PROGRAMS, FORMATS, PLATFORMS, STATUSES, REQ_STATUS, COMMITTEES, MILESTONES, FILES, COVERAGE,
-  CAT, PROG, FMT, PLAT, STAT, COV, CAT_ORDER, oneLine, eventDateOk
+  CAT, PROG, FMT, PLAT, STAT, COV, CAT_ORDER, PLAYBOOK, oneLine, eventDateOk
 } from './data.js';
 import { LiveApi } from './api-live.js';
 import { DemoApi } from './api-demo.js';
@@ -69,7 +70,7 @@ const store = {
 // ---------------------------------------------------------------- state
 const now = new Date();
 const narrow = () => window.matchMedia('(max-width: 760px)').matches;
-const VIEWS = ['calendar', 'agenda', 'requests', 'results', 'guide'];
+const VIEWS = ['calendar', 'agenda', 'requests', 'results', 'playbook', 'guide'];
 // The address names the view, as in calendar.html#agenda. "#signin" is not a view: the site's
 // Sign in menu sends it from every page to ask for the sign-in drawer (see signinFromHash).
 const hashView = (location.hash || '').replace('#', '');
@@ -97,6 +98,9 @@ const freshResults = () => {
     topAll: false, unmatchedAll: false, tables: new Set(), confirm: '', notice: null
   };
 };
+// The media playbook: the file the tab shows, the link that opens it (good for an hour), and what
+// an upload is doing.
+const freshPlaybook = () => ({ loaded: false, loading: false, error: '', file: null, url: '', urlAt: 0, busy: false, problem: '' });
 const storedView = store.get('view', '');
 const savedCats = store.get('cats', null);
 const storedCats = [].concat(savedCats || []).filter((k) => CAT[k]);
@@ -125,6 +129,7 @@ const S = {
   signin: { mode: store.get('last-name', '') ? 'rejoin' : 'join', note: '', done: '' },
   access: { members: null, staff: null, error: '', pending: null },
   results: freshResults(),
+  playbook: freshPlaybook(),
   refreshing: false
 };
 // Roles: visitors see nothing; brothers (member) view; committee chairs also request and add events;
@@ -138,6 +143,8 @@ const canRequest = () => isStaff() || isChair();
 const eventsOn = () => !S.eventsOff;
 const canAddEvent = () => eventsOn() && (isStaff() || isChair());
 const onMediaCommittee = () => isStaff() || (signedIn() && !!S.me && S.me.media === true);
+// The playbook is the media team's alone: a Brother on the media committee doesn't get it.
+const canPlaybook = () => isStaff() && typeof api.playbook === 'function';
 
 // ---------------------------------------------------------------- data shaping
 function normPost(d) {
@@ -411,6 +418,7 @@ function renderShell() {
     b.setAttribute('aria-selected', String(b.dataset.view === S.view));
     if (b.dataset.view === 'requests') b.hidden = !canRequest();
     if (b.dataset.view === 'results') b.hidden = !isStaff();
+    if (b.dataset.view === 'playbook') b.hidden = !canPlaybook();
   }
   let badge = 0;
   if (isStaff()) badge = S.requests.filter((r) => r.status === 'new').length;
@@ -451,9 +459,11 @@ function renderShell() {
 }
 
 function render() {
-  // Only chairs and the media team have a Requests view, and only the media team has Results.
+  // Only chairs and the media team have a Requests view, and only the media team has Results and
+  // the Playbook.
   if (S.view === 'requests' && S.role !== 'loading' && signedIn() && !canRequest()) S.view = narrow() ? 'agenda' : 'calendar';
   if (S.view === 'results' && S.role !== 'loading' && signedIn() && !isStaff()) S.view = narrow() ? 'agenda' : 'calendar';
+  if (S.view === 'playbook' && S.role !== 'loading' && signedIn() && !canPlaybook()) S.view = narrow() ? 'agenda' : 'calendar';
   renderShell(); renderMain(); renderRail();
 }
 
@@ -475,6 +485,7 @@ function renderMain() {
   }
   if (S.view === 'guide') return renderGuide();
   if (S.view === 'requests') return renderRequests();
+  if (S.view === 'playbook') return renderPlaybook();
   if (S.loadError) {
     el.view.innerHTML = emptyHTML('Connection', 'The calendar could not load', `${esc(S.loadError)} Reload the page to try again.`, '<div class="btns"><button class="btn" data-act="reload">Reload</button></div>');
     return;
@@ -1079,6 +1090,123 @@ function resultsControl(prop, value, storeKey) {
   if (again) again.focus();
 }
 
+// ---------------------------------------------------------------- media playbook (media team)
+// One PDF, kept in the private calendar-files bucket under docs/ and opened through a link that
+// lasts an hour. The bucket's rules let only the media team reach it, so chairs and Brothers get
+// neither the tab nor the file. The media team adds the file here and replaces it the same way.
+const LINK_MS = 50 * 60 * 1000;
+const playbookAdded = (ts) => { const d = new Date(ts); return ts && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : ''; };
+const redrawPlaybook = () => { if (S.view === 'playbook') renderMain(); };
+
+// Finds the newest playbook file and makes the link that opens it. A second call while one is
+// under way gets the same answer.
+let playbookLoading = null;
+function loadPlaybook() {
+  const P = S.playbook;
+  if (!canPlaybook()) return Promise.resolve();
+  if (P.loading && playbookLoading) return playbookLoading;
+  P.loading = true;
+  playbookLoading = (async () => {
+    try {
+      const file = await api.playbook();
+      let url = '';
+      if (file) url = (await api.fileUrls([file.path]))[file.path] || '';
+      P.file = file;
+      P.url = url;
+      P.urlAt = Date.now();
+      P.error = file && !url ? 'The playbook is in storage, but the link to open it could not be made.' : '';
+    } catch (e) {
+      P.error = e.message || 'The playbook could not load.';
+    }
+    P.loaded = true;
+    P.loading = false;
+  })();
+  return playbookLoading;
+}
+
+// The file picker stays outside the view: the view is redrawn on every background refresh, and a
+// picker redrawn while someone is choosing a file would lose the file.
+const playbookPick = document.createElement('input');
+playbookPick.type = 'file';
+playbookPick.accept = 'application/pdf,.pdf';
+playbookPick.id = 'gc-playbook-file';
+playbookPick.hidden = true;
+playbookPick.tabIndex = -1;
+playbookPick.setAttribute('aria-hidden', 'true');
+playbookPick.addEventListener('change', () => {
+  const [picked] = playbookPick.files;
+  playbookPick.value = '';
+  if (picked) savePlaybook(picked);
+});
+(el.view.closest('.gc') || document.body).appendChild(playbookPick);
+
+async function savePlaybook(picked) {
+  const P = S.playbook;
+  if (!canPlaybook() || P.busy) return;
+  const type = typeOf(picked);
+  const refuse = (why) => { P.problem = why; redrawPlaybook(); };
+  if (type !== 'application/pdf') return refuse(`${picked.name} isn't a PDF. Save the playbook as a PDF and add that.`);
+  if (picked.size > PLAYBOOK.maxBytes) return refuse(`${picked.name} is over 50 MB. Save a smaller PDF and add that.`);
+  const replacing = !!P.file;
+  P.busy = true;
+  P.problem = '';
+  redrawPlaybook();
+  try {
+    await api.playbookUpload(type === picked.type ? picked : new File([picked], picked.name, { type }));
+    // A load that began before the upload would still show the earlier file, so let it finish first.
+    if (P.loading && playbookLoading) await playbookLoading;
+    await loadPlaybook();
+    toast(replacing ? 'Playbook replaced. The media team sees the new file now.' : 'Playbook added. The media team can open it from this tab.');
+  } catch (e) {
+    P.problem = e.message || 'The playbook could not upload. Try again.';
+  }
+  // A different person may have signed in on this page while the file was on its way.
+  if (S.playbook !== P) return;
+  P.busy = false;
+  redrawPlaybook();
+  const again = el.view.querySelector('[data-act="playbook-pick"]');
+  if (again && S.view === 'playbook') again.focus();
+}
+
+function renderPlaybook() {
+  const P = S.playbook;
+  if (!P.loaded) {
+    el.view.innerHTML = emptyHTML('Media playbook', 'Getting the playbook', 'The file shows here in a moment.');
+    if (!P.loading) loadPlaybook().then(redrawPlaybook);
+    return;
+  }
+  const head = `<div class="rhead"><div><p class="eyebrow">Media team only</p><h2>Media playbook</h2>
+    <p class="csub">How the chapter plans, pitches, and tracks its press coverage. Chairs and Brothers don't see this tab or the file.</p></div></div>`;
+  const problem = P.problem ? `<p class="hint bad" role="alert">${esc(P.problem)}</p>` : '';
+  const pick = (label, primary) => `<button class="btn${primary ? ' primary' : ''}" data-act="playbook-pick"${P.busy ? ' disabled' : ''}>${P.busy ? 'Uploading' : label}</button>`;
+  if (P.error) {
+    el.view.innerHTML = `<div class="results pbook">${head}${emptyHTML('Connection', 'The playbook could not load', esc(P.error), '<div class="btns"><button class="btn" data-act="playbook-retry">Try again</button></div>')}</div>`;
+    return;
+  }
+  if (!P.file) {
+    el.view.innerHTML = `<div class="results pbook">${head}${emptyHTML('Media playbook', 'No playbook here yet', 'Add the PDF, and everyone on the media team can open it from this tab.', `<div class="btns">${pick('Add the PDF', true)}</div>${problem}`)}</div>`;
+    return;
+  }
+  const added = playbookAdded(P.file.addedAt);
+  // A link from storage takes the name to save the file under; the demo's link is a blob.
+  const save = P.url.startsWith('blob:') ? P.url : `${P.url}${P.url.includes('?') ? '&' : '?'}download=${encodeURIComponent(PLAYBOOK.download)}`;
+  el.view.innerHTML = `<div class="results pbook">${head}
+    <div class="card pbook-file">
+      <div class="pbook-top"><span class="filekind">PDF</span>
+        <div><h3>${esc(PLAYBOOK.title)}</h3><p class="csub">${esc(fmtSize(P.file.size))}${added ? ` · Added ${esc(added)}` : ''}</p></div></div>
+      <div class="btns">
+        <a class="btn primary" href="${esc(P.url)}" target="_blank" rel="noopener">Open the playbook</a>
+        <a class="btn" href="${esc(save)}" download="${esc(PLAYBOOK.download)}">${ICON.down}Download</a>
+        ${pick('Replace the file', false)}
+      </div>
+      ${problem}
+      <p class="hint">The file stays in the calendar's private storage. Replacing it removes the earlier file.</p>
+    </div>
+  </div>`;
+  // The link runs out after an hour. A redraw past 50 minutes makes a new one.
+  if (!P.loading && !P.busy && Date.now() - P.urlAt > LINK_MS) loadPlaybook().then(redrawPlaybook);
+}
+
 // ---------------------------------------------------------------- guide
 function renderGuide() {
   // Events, coverage, and assignments are left out until the database has them.
@@ -1140,7 +1268,7 @@ function renderGuide() {
         <li><b>Media team:</b> sign in with your email and password.</li>
       </ul>
       <h3 class="mt-gap">Who sees what</h3>
-      <p>${eventsOn() ? "Only brothers who sign in can see the calendar. Brothers can view every post and event, and who is assigned to each. Committee chairs also send requests, attach files, follow their requests through review, and add their committee's events. The media team edits the calendar, reviews requests, assigns posts and coverage, decides who is a chair and who is on the media committee, and sees how each post did on Instagram and Threads." : 'Only brothers who sign in can see the calendar. Brothers can view every post. Committee chairs also send requests, attach files, and follow their requests through review. The media team edits the calendar, reviews requests, decides who is a chair, and sees how each post did on Instagram and Threads.'}</p>
+      <p>${eventsOn() ? "Only brothers who sign in can see the calendar. Brothers can view every post and event, and who is assigned to each. Committee chairs also send requests, attach files, follow their requests through review, and add their committee's events. The media team edits the calendar, reviews requests, assigns posts and coverage, decides who is a chair and who is on the media committee, sees how each post did on Instagram and Threads, and keeps the media playbook in its Playbook tab." : 'Only brothers who sign in can see the calendar. Brothers can view every post. Committee chairs also send requests, attach files, and follow their requests through review. The media team edits the calendar, reviews requests, decides who is a chair, sees how each post did on Instagram and Threads, and keeps the media playbook in its Playbook tab.'}</p>
       <p>For access or questions, contact ${esc(CONTACT)}.</p>
     </div>
     <div>
@@ -2489,6 +2617,8 @@ document.addEventListener('click', (e) => {
     case 'r-disconnect-confirm': disconnectSocial(t.dataset.platform); break;
     case 'r-refresh': syncNow(t); break;
     case 'r-notice-close': S.results.notice = null; renderMain(); break;
+    case 'playbook-pick': if (canPlaybook() && !S.playbook.busy) playbookPick.click(); break;
+    case 'playbook-retry': S.playbook = freshPlaybook(); renderMain(); break;
     case 'social': openDrawer('social', id, S.drawer ? S.lastTrigger : t); break;
     case 'social-save': saveMatch(id, 'manual'); break;
     case 'social-none': saveMatch(id, 'none'); break;
@@ -2713,6 +2843,8 @@ async function loadData() {
   else setRequests([], false);
   if (isStaff()) jobs.push(loadResults());
   else S.results = freshResults();
+  // The playbook loads when its tab is opened. Anyone but the media team holds nothing of it.
+  if (!canPlaybook()) S.playbook = freshPlaybook();
   try {
     await Promise.all(jobs);
     S.loadError = '';

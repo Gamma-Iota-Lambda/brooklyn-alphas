@@ -3,10 +3,11 @@
 // change stays in this browser's localStorage, and attached files stay in this tab only. The demo
 // bar lets you view the page as the media team, a committee chair, a Brother on the media
 // committee, a Brother, or a visitor. The rules match the database's, and so do the sentences it
-// answers with. The Results tab shows sample Instagram and Threads numbers.
+// answers with. The Results tab shows sample Instagram and Threads numbers, and the Playbook tab
+// keeps the PDF the media team adds in this tab only.
 
 import { safeFileName } from './api-live.js';
-import { oneLine, eventDateOk } from './data.js';
+import { oneLine, eventDateOk, PLAYBOOK } from './data.js';
 
 const KEY = 'gilcal-demo:v2';
 const ROLE_KEY = 'gilcal-demo:role';
@@ -37,6 +38,8 @@ const STAFF = [DEMO_STAFF, { id: 'demo-staff-2', name: 'Example Designer' }];
 
 // Files attached in the demo live only in this tab, as object URLs.
 const blobs = new Map();
+// The media playbook added in the demo, the same way: {path, size, addedAt}, or null.
+let demoPlaybook = null;
 
 function exampleRequests() {
   return [
@@ -516,6 +519,24 @@ export class DemoApi {
   async fileUrls(paths) {
     const mine = (p) => this.role === 'staff' || (this.role === 'chair' && String(p).split('/')[1] === DEMO_CHAIR.member_id);
     return Object.fromEntries(paths.filter((p) => blobs.has(p) && mine(p)).map((p) => [p, blobs.get(p)]));
+  }
+
+  // ------------------------------------------------------------ media playbook (this tab only)
+
+  // The playbook the tab shows, or null: {path, size, addedAt}. Only the media team has one.
+  async playbook() {
+    return this.role === 'staff' && demoPlaybook ? { ...demoPlaybook } : null;
+  }
+
+  async playbookUpload(file) {
+    if (this.role !== 'staff') throw new Error('Only the media team can change the playbook.');
+    if (file.type !== 'application/pdf') throw new Error('The playbook must be a PDF.');
+    if (file.size > PLAYBOOK.maxBytes) throw new Error('That file is over 50 MB. Save a smaller PDF and add that.');
+    if (demoPlaybook) await this.removeFiles([demoPlaybook.path]);
+    const path = `${PLAYBOOK.folder}/${PLAYBOOK.stem}-${uid('d').slice(2)}.pdf`;
+    blobs.set(path, URL.createObjectURL(file));
+    demoPlaybook = { path, size: file.size, addedAt: stamp() };
+    return { ...demoPlaybook };
   }
 
   // ------------------------------------------------------------ media team
