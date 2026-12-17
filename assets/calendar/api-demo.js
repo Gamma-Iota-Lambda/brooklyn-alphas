@@ -4,10 +4,12 @@
 // bar lets you view the page as the media team, a committee chair, a Brother on the media
 // committee, a Brother, or a visitor. The rules match the database's, and so do the sentences it
 // answers with. The Results tab shows sample Instagram and Threads numbers, and the Playbook tab
-// keeps the PDF the media team adds in this tab only.
+// keeps the PDF the media team adds in this tab only. The Contacts tab starts with made-up outlets:
+// the chapter's real list is never in this repository.
 
 import { safeFileName } from './api-live.js';
 import { oneLine, eventDateOk, PLAYBOOK } from './data.js';
+import { blankContact, checkContact, readLink, readTier, CONTACT_STATUS, FIELDS as CONTACT_FIELDS } from './contacts.js';
 
 const KEY = 'gilcal-demo:v2';
 const ROLE_KEY = 'gilcal-demo:role';
@@ -107,6 +109,60 @@ function exampleMediaMembers() {
     { ...base, id: DEMO_MEDIA.member_id, name: DEMO_MEDIA.name, hasEmail: true },
     { ...base, id: 'demo-media-2', name: 'Example Videographer', hasEmail: false }
   ];
+}
+
+// Made-up outlets for the Contacts tab. Every name, address, and number here is fictional: the
+// addresses end in .example and the phone numbers are in the 555-01 range kept for fiction.
+function exampleContacts() {
+  const c = (over) => ({ ...blankContact(), id: uid('demo-contact'), updatedAt: stamp(), ...over });
+  return [
+    c({ outlet: 'Example Heritage Weekly', kind: 'Black-owned newspaper', reach: 'Citywide', emails: 'editors@heritageweekly.example', phone: '212-555-0101',
+      website: 'https://heritageweekly.example', pitchNotes: 'Community, education, and culture. Pitch the desk by email first.', tier: 'A', blackOwned: true,
+      beats: 'Community, Education, Culture', instagram: 'https://www.instagram.com/heritageweekly.example/', status: 'verified', checkedOn: addDays(-24),
+      checkNotes: 'Desk address confirmed on the contact page.', source: 'https://heritageweekly.example/contact' }),
+    c({ outlet: 'Sample Borough Paper', kind: 'Local newspaper', reach: 'Brooklyn', emails: 'desk@boroughpaper.example; tips form on the site', phone: '718-555-0102',
+      website: 'https://boroughpaper.example', pitchNotes: 'Neighborhood news with strong local reach.', tier: 'A', beats: 'Community, Events', status: 'verified',
+      checkedOn: addDays(-24), source: 'https://boroughpaper.example/about' }),
+    c({ outlet: 'Demo City Radio', kind: 'Citywide radio', reach: 'Citywide', emails: 'tips@cityradio.example', phone: '646-555-0103', website: 'https://cityradio.example/tips',
+      pitchNotes: 'Press releases to the tips inbox get no reply. Pitch a reporter directly.', tier: 'A', beats: 'City Hall, Transit, Culture', status: 'partly',
+      checkedOn: addDays(-24), checkNotes: 'Address confirmed. The phone number is from a 2024 page.' }),
+    c({ outlet: 'Placeholder TV 9', kind: 'Local TV', reach: 'Citywide', emails: 'assignment@tv9.example', phone: '212-555-0104', website: 'https://tv9.example',
+      pitchNotes: 'Assignment desk for same-day coverage.', tier: 'A', beats: 'Breaking, Community', status: 'unconfirmed', checkedOn: addDays(-24),
+      checkNotes: 'Two searches found no current contact page. Confirm before use.' }),
+    c({ outlet: 'Example Schools Report', kind: 'Education newsroom (nonprofit)', reach: 'Citywide', emails: 'tips@schoolsreport.example', website: 'https://schoolsreport.example',
+      pitchNotes: 'Schools and education policy. A fit for Alpha Academy and scholarship stories.', tier: 'B', beats: 'Education' }),
+    c({ outlet: 'Sample Queens Ledger', kind: 'Local weekly', reach: 'Queens', emails: 'editorial@queensledger.example', phone: '718-555-0106',
+      website: 'https://queensledger.example', pitchNotes: 'Neighborhood news across Queens.', tier: 'C', beats: 'Community, Events', status: 'verified', checkedOn: addDays(-120) })
+  ];
+}
+
+// Saves a contact in the demo: the same checks, in the same order and words, as
+// cal_private.contact_from_json and cal_contact_save in the database. Returns the contact as
+// saved, and whether anything changed.
+function putContact(api, contact) {
+  const list = api.state.contacts;
+  const cur = contact.id ? list.find((x) => x.id === contact.id) : null;
+  if (contact.id && !cur) throw new Error('That contact is no longer on the list.');
+  const c = { ...(cur || blankContact()) };
+  for (const f of CONTACT_FIELDS) {
+    const v = contact[f.key];
+    if (v === undefined) continue;
+    if (f.key === 'blackOwned') c.blackOwned = v === true || /^(true|t|yes|y|1)$/i.test(String(v));
+    else c[f.key] = oneLine(v);
+  }
+  const [problem] = checkContact(c, todayISO());
+  if (problem) throw new Error(problem);
+  for (const f of CONTACT_FIELDS) if (f.link) c[f.key] = readLink(c[f.key]) || '';
+  c.tier = readTier(c.tier) || '';
+  c.status = CONTACT_STATUS[c.status] ? c.status : 'unchecked';
+  if (/^[-\u2013\u2014]$/.test(c.emails)) c.emails = '';
+  if (list.some((x) => x.id !== c.id && x.outlet.toLowerCase() === c.outlet.toLowerCase())) throw new Error(`${c.outlet} is already on the list.`);
+  if (cur && JSON.stringify(c) === JSON.stringify(cur)) return [clone(cur), false];
+  c.updatedAt = stamp();
+  if (cur) Object.assign(cur, c);
+  else { c.id = uid('demo-contact'); list.push(c); }
+  api.save();
+  return [clone(cur || c), true];
 }
 
 // Adds events, assignments, and the media committee to a demo state that has none: a new one, or one
@@ -328,6 +384,8 @@ export class DemoApi {
     if (!state.social || !Array.isArray(state.social.posts)) seedSocial(state);
     // A state saved before the calendar had events has none: add the samples, as with results above.
     if (!Array.isArray(state.events) || !Array.isArray(state.assignments)) seedEvents(state);
+    // The same for the media contacts.
+    if (!Array.isArray(state.contacts)) state.contacts = exampleContacts();
     this.state = state;
     this.save();
   }
@@ -537,6 +595,54 @@ export class DemoApi {
     blobs.set(path, URL.createObjectURL(file));
     demoPlaybook = { path, size: file.size, addedAt: stamp() };
     return { ...demoPlaybook };
+  }
+
+  // ------------------------------------------------------------ media contacts (media team)
+
+  async contacts() {
+    return this.role === 'staff' ? clone(this.state.contacts).sort((a, b) => a.outlet.localeCompare(b.outlet)) : [];
+  }
+
+  // Adds a contact, or changes the one with this id, under the rules the database keeps. A field
+  // the contact leaves out keeps what it had, and a change that leaves every field as it was
+  // saves nothing.
+  async saveContact(contact) {
+    this.requireStaff();
+    return putContact(this, contact)[0];
+  }
+
+  async deleteContact(id) {
+    this.requireStaff();
+    if (!this.state.contacts.some((x) => x.id === id)) throw new Error('That contact is no longer on the list.');
+    this.state.contacts = this.state.contacts.filter((x) => x.id !== id);
+    this.save();
+  }
+
+  // Imports rows read from a spreadsheet. One row that cannot be saved stops the whole import.
+  // Returns {added, updated, unchanged}.
+  async importContacts(rows) {
+    this.requireStaff();
+    if (!Array.isArray(rows) || !rows.length) throw new Error('Nothing to import.');
+    if (rows.length > 500) throw new Error('Import at most 500 rows at a time.');
+    const before = clone(this.state.contacts);
+    let added = 0, updated = 0, unchanged = 0;
+    for (const [i, row] of rows.entries()) {
+      const name = oneLine(row && row.outlet);
+      const cur = this.state.contacts.find((x) => x.outlet.toLowerCase() === name.toLowerCase());
+      try {
+        if (!row || typeof row !== 'object') throw new Error('This row is not a contact.');
+        if (cur) {
+          // The names matched, so the row on the list keeps its own spelling.
+          const { outlet, ...rest } = row;
+          if (putContact(this, { ...rest, id: cur.id })[1]) updated += 1; else unchanged += 1;
+        } else { putContact(this, { ...row, id: '' }); added += 1; }
+      } catch (e) {
+        this.state.contacts = before;
+        this.save();
+        throw new Error(`Row ${i + 1} (${name || 'no outlet name'}): ${e.message}`);
+      }
+    }
+    return { added, updated, unchanged };
   }
 
   // ------------------------------------------------------------ media team

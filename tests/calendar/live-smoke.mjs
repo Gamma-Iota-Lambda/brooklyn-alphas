@@ -789,6 +789,221 @@ assert.equal(await phone.page.locator('[data-act="add-post"], [data-act="access"
   await media.page.locator(`.tab[data-view="${viewBeforePlaybook}"]`).click();
 }
 
+// ------------------------------------------------------------------ the media contacts
+// A table only a media team login can read, written through three functions. The page can go out
+// before its migration runs, so the story starts there. Jean Louis, a chair on the media committee,
+// gets neither the tab nor a row, whatever he asks the Data API for. Every outlet, address, and
+// number here is made up: the chapter's list is never in this repository.
+{
+  const CONTACTS = '20261217000100_media_contacts.sql';
+  const outlets = (page) => page.locator('.clist .contact h3').allInnerTexts();
+  const card = (page, name) => page.locator('.clist .contact').filter({ has: page.locator('h3', { hasText: new RegExp(`^${name}$`) }) });
+  const onList = () => server.sql('select outlet from public.cal_contacts order by lower(outlet)').then((rows) => rows.map((r) => r.outlet));
+  const viewBeforeContacts = await media.page.locator('.tab[aria-selected="true"]').getAttribute('data-view');
+
+  step('before the contacts migration runs, the Contacts tab says what to run and offers nothing that could not work');
+  await media.page.locator('.tab', { hasText: 'Contacts' }).click();
+  await media.page.waitForSelector('.contacts .empty');
+  assert.match(await media.page.locator('.contacts .empty').innerText(),
+    /Contacts need their database setup\s+Run supabase\/migrations\/20261217000100_media_contacts\.sql in the Supabase SQL Editor, then reload this page\./);
+  assert.equal(await media.page.locator('[data-act="contact-add"], [data-act="contacts-import"], [data-act="contacts-download"]').count(), 0);
+  await media.page.locator('.tab', { hasText: 'Agenda' }).click();
+  await media.page.waitForSelector('.agendabar');
+  assert.ok(await media.page.locator('#gc-view .row').count() > 0, 'the rest of the page is as it was');
+  await media.page.locator('.tab', { hasText: 'Contacts' }).click();
+  await media.page.waitForSelector('.contacts .empty');
+
+  step('the contacts migration runs, and after a reload the list starts empty and takes its first import');
+  await server.migrate(CONTACTS);
+  await reload(media.page);
+  await media.page.waitForSelector('.contacts .empty h2:has-text("No contacts here yet")');
+  assert.equal(await media.page.locator('.tab[aria-selected="true"]').textContent(), 'Contacts', 'the tab is still open after the reload');
+  assert.deepEqual(await onList(), [], 'the migration brings no outlet of its own');
+  // The chapter workbook's Contacts sheet, saved as a CSV, with the four columns its last check added.
+  const checked = nyDate(-5);
+  const sheet = [
+    'Outlet,Ownership/Type,Borough/Reach,Email(s),Phone,Website,Pitch Notes,Priority Tier,Black-Owned/Centric,Beats,X/Twitter,Instagram,Facebook,Verification Status,Last Checked,Verification Notes,Source',
+    `Example Heritage Weekly,Black-owned newspaper,Citywide,editors@heritageweekly.example,212-555-0101,https://heritageweekly.example,"Community, education, and culture.",A,TRUE,"Community, Education",,https://www.instagram.com/heritageweekly.example/,,Verified,${checked},Desk address confirmed.,https://heritageweekly.example/contact`,
+    `Sample Borough Paper,Local newspaper,Brooklyn,desk@boroughpaper.example; tips form,718-555-0102,boroughpaper.example,,A,FALSE,"Community, Events",,,,Partly verified,${checked},,`,
+    'Demo City Radio,Citywide radio,Citywide,\u2014,646-555-0103,https://cityradio.example,,B,FALSE,Transit,,,,Not re-checked,,,'
+  ].join('\r\n');
+  await media.page.setInputFiles('#gc-contacts-file', { name: 'contacts.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${sheet}`, 'utf8') });
+  await media.page.waitForSelector('.cimport [data-act="contacts-import-run"]');
+  assert.match(await media.page.locator('.cimport').innerText(), /^Import contacts\.csv\s+3 outlets found: 3 to add\.\s+Import 3 outlets\s*Cancel$/, 'every column was understood, with nothing to note');
+  assert.deepEqual(await onList(), [], 'nothing is saved until Import is pressed');
+  await media.page.locator('.cimport').getByRole('button', { name: 'Import 3 outlets' }).click();
+  await toast(media.page, /^Imported: 3 added, 0 updated\.$/);
+  await media.page.waitForSelector('.clist .contact');
+  assert.deepEqual(await outlets(media.page), ['Example Heritage Weekly', 'Sample Borough Paper', 'Demo City Radio'], 'Tier A first');
+  const saved = await server.sql('select outlet, emails, website, tier, black_owned, status, checked_on, check_notes, updated_by from public.cal_contacts order by lower(outlet)');
+  assert.deepEqual(saved, [
+    { outlet: 'Demo City Radio', emails: null, website: 'https://cityradio.example', tier: 'B', black_owned: false, status: 'unchecked', checked_on: null, check_notes: null, updated_by: staffUser.id },
+    { outlet: 'Example Heritage Weekly', emails: 'editors@heritageweekly.example', website: 'https://heritageweekly.example', tier: 'A', black_owned: true, status: 'verified', checked_on: checked, check_notes: 'Desk address confirmed.', updated_by: staffUser.id },
+    { outlet: 'Sample Borough Paper', emails: 'desk@boroughpaper.example; tips form', website: 'https://boroughpaper.example', tier: 'A', black_owned: false, status: 'partly', checked_on: checked, check_notes: null, updated_by: staffUser.id }
+  ]);
+  assert.match(await media.page.locator('#gc-csum').innerText(), /^3 outlets: 1 verified, 1 partly verified, 1 not checked\. The oldest check on the list is from /);
+  await shot(media.page, 'contacts');
+
+  step('a chair on the media committee gets no Contacts tab, and the Data API gives him no row and takes no change');
+  const asked = [];
+  const listen = (r) => { if (/cal_contact/.test(r.url())) asked.push(r.url()); };
+  phone.page.on('request', listen);
+  await reload(phone.page);
+  assert.equal(await phone.page.locator('.tab[data-view="contacts"]').isHidden(), true);
+  await phone.page.goto(`${server.origin}/calendar.html#contacts`);
+  await reload(phone.page);
+  await phone.page.waitForSelector('#gc-view .row, #gc-view .agendabar, #gc-view .monthbar');
+  assert.equal(await phone.page.locator('.contacts').count(), 0, 'the address of the tab opens the calendar for him');
+  assert.deepEqual(asked, [], 'his page does not even ask for the contacts');
+  phone.page.off('request', listen);
+  const heritage = await one(`select id from public.cal_contacts where outlet = 'Example Heritage Weekly'`);
+  const tries = [
+    ['POST', 'cal_contacts', { outlet: 'Sneaky Outlet' }],
+    ['PATCH', `cal_contacts?id=eq.${heritage.id}`, { phone: '000' }],
+    ['DELETE', `cal_contacts?id=eq.${heritage.id}`],
+    ['POST', 'rpc/cal_contact_save', { p_id: null, p: { outlet: 'Sneaky Outlet' } }],
+    ['POST', 'rpc/cal_contact_save', { p_id: heritage.id, p: { phone: '000' } }],
+    ['POST', 'rpc/cal_contact_delete', { p_id: heritage.id }],
+    ['POST', 'rpc/cal_contacts_import', { p_rows: [{ outlet: 'Sneaky Outlet' }] }]
+  ];
+  const chair = await ask(phone.page, [['GET', 'cal_contacts?select=*'], ...tries]);
+  assert.deepEqual(chair[0], { status: 200, body: [] }, 'the table reads as empty for him');
+  for (const r of chair.slice(1, 4)) assert.deepEqual([r.status, /permission denied/.test(r.body.message)], [403, true], 'the table takes no direct write');
+  for (const r of chair.slice(4)) assert.equal(r.body.message, 'Only the media team can do that.');
+  // Someone with no sign-in at all is turned away at the table and at each function.
+  const nobody = await ask(visitor.page, [['GET', 'cal_contacts?select=*'], ...tries]);
+  for (const r of nobody) assert.deepEqual([r.status, /permission denied/.test(r.body.message)], [403, true]);
+  // A media team login reads the list, and even he writes only through the functions.
+  const team = await ask(media.page, [['GET', 'cal_contacts?select=outlet&order=outlet.asc'], ...tries.slice(0, 3)]);
+  assert.deepEqual(team[0].body.map((r) => r.outlet), ['Demo City Radio', 'Example Heritage Weekly', 'Sample Borough Paper']);
+  for (const r of team.slice(1)) assert.deepEqual([r.status, /permission denied/.test(r.body.message)], [403, true]);
+  assert.deepEqual(await onList(), ['Demo City Radio', 'Example Heritage Weekly', 'Sample Borough Paper'], 'the list is untouched');
+  assert.equal((await one(`select phone from public.cal_contacts where id = $1`, [heritage.id])).phone, '212-555-0101');
+  await phone.page.goto(`${server.origin}/calendar.html`);
+  await ready(phone.page);
+
+  step('the media team edits a contact: the database has the last word, and a save that changes nothing writes nothing');
+  await card(media.page, 'Demo City Radio').getByRole('button', { name: 'Edit Demo City Radio' }).click();
+  await media.page.waitForSelector('#gc-drawer:not([hidden]) #k-outlet');
+  await media.page.fill('#k-outlet', 'example heritage WEEKLY');
+  await D(media.page).getByRole('button', { name: 'Save changes' }).click();
+  await formError(media.page, /^example heritage WEEKLY is already on the list\.$/);
+  await media.page.fill('#k-outlet', 'Demo City Radio');
+  await media.page.fill('#k-emails', 'newsroom@cityradio.example');
+  await media.page.selectOption('#k-status', 'verified');
+  await D(media.page).getByRole('button', { name: 'Set to today' }).click();
+  await D(media.page).getByRole('button', { name: 'Save changes' }).click();
+  await toast(media.page, /^Contact saved$/);
+  await closed(media.page);
+  const radio = await one(`select id, emails, status, checked_on, updated_by, updated_at from public.cal_contacts where outlet = 'Demo City Radio'`);
+  assert.deepEqual([radio.emails, radio.status, radio.checked_on, radio.updated_by], ['newsroom@cityradio.example', 'verified', nyDate(0), staffUser.id]);
+  assert.equal(await card(media.page, 'Demo City Radio').locator('.ways a[href^="mailto:"]').innerText(), 'newsroom@cityradio.example');
+  await card(media.page, 'Demo City Radio').getByRole('button', { name: 'Edit Demo City Radio' }).click();
+  await media.page.waitForSelector('#gc-drawer:not([hidden]) #k-outlet');
+  await D(media.page).getByRole('button', { name: 'Save changes' }).click();
+  await toast(media.page, /^Contact saved$/);
+  await closed(media.page);
+  assert.equal((await one('select updated_at from public.cal_contacts where id = $1', [radio.id])).updated_at, radio.updated_at, 'the row was not written again');
+
+  step('in a second tab, what another login changed arrives without a reload, and the search keeps its words and its place');
+  {
+    const tab = await media.ctx.newPage();
+    tab.on('pageerror', (e) => errors.push(`contacts tab: ${e.message}`));
+    await tab.route((url) => url.hostname !== 'localhost', (r) => r.abort());
+    await tab.route(/fonts\.googleapis\.com|fonts\.gstatic\.com|googletagmanager\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+    await tab.goto(`${server.origin}/calendar.html#contacts`);
+    await ready(tab);
+    await tab.waitForSelector('.clist .contact');
+    await tab.locator('#gc-cq').click();
+    await tab.keyboard.type('heritage');
+    assert.deepEqual(await outlets(tab), ['Example Heritage Weekly']);
+    // The page refreshes itself quietly when its tab gets the focus back, at most every 30 seconds.
+    // The clock is one for all of this login's tabs, and the second tab above left it set ahead, so
+    // each refresh here moves it a minute on from where this tab has it.
+    const refreshed = async () => {
+      const read = tab.waitForResponse((r) => /\/rest\/v1\/cal_contacts/.test(r.url()));
+      await tab.clock.setFixedTime(new Date(await tab.evaluate(() => Date.now()) + 60000));
+      await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await read;
+      await tab.waitForTimeout(300);
+    };
+    // A refresh that finds nothing new leaves the page alone: the card is the same one, not a copy
+    // drawn over it, and the address someone was copying is still selected.
+    await tab.evaluate(() => {
+      const first = document.querySelector('.clist .contact');
+      first.dataset.kept = 'yes';
+      getSelection().selectAllChildren(first.querySelector('.ways a[href^="mailto:"]'));
+    });
+    await refreshed();
+    assert.deepEqual(await tab.evaluate(() => [document.querySelector('.clist .contact').dataset.kept, getSelection().toString()]), ['yes', 'editors@heritageweekly.example'],
+      'nothing was redrawn');
+    // Another media team login adds an outlet and changes one, written straight to the database.
+    await tab.locator('#gc-cq').focus();
+    await tab.evaluate(() => document.querySelector('#gc-cq').setSelectionRange(3, 3));
+    await server.sql(`insert into public.cal_contacts (outlet, tier) values ('Another Heritage Paper', 'A')`);
+    await server.sql(`update public.cal_contacts set phone = '212-555-0199' where outlet = 'Example Heritage Weekly'`);
+    await refreshed();
+    await tab.waitForFunction(() => document.querySelectorAll('.clist .contact').length === 2);
+    assert.deepEqual(await outlets(tab), ['Another Heritage Paper', 'Example Heritage Weekly'], 'the new outlet is there, still under the search');
+    assert.equal(await card(tab, 'Example Heritage Weekly').locator('.ways a[href^="tel:"]').innerText(), '212-555-0199');
+    assert.equal(await tab.locator('.clist .contact[data-kept]').count(), 0, 'this time the list was drawn again');
+    assert.deepEqual(await tab.evaluate(() => { const box = document.querySelector('#gc-cq'); return [document.activeElement === box, box.value, box.selectionStart, box.selectionEnd]; }), [true, 'heritage', 3, 3],
+      'the search box was redrawn with its words, its focus, and its caret');
+    assert.equal(await tab.locator('#gc-ccount').innerText(), 'Showing 2 of 4 outlets.');
+    // A refresh that cannot reach the database leaves the list on the page as it is.
+    await tab.route(/\/rest\/v1\/cal_contacts/, (r) => r.abort());
+    const failed = tab.waitForEvent('requestfailed', (r) => /\/rest\/v1\/cal_contacts/.test(r.url()));
+    await tab.clock.setFixedTime(new Date(await tab.evaluate(() => Date.now()) + 60000));
+    await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await failed;
+    await tab.waitForTimeout(300);
+    assert.deepEqual(await outlets(tab), ['Another Heritage Paper', 'Example Heritage Weekly'], 'the list is still there');
+    assert.equal(await tab.locator('.contacts .empty').count(), 0, 'with no message in its place');
+    await tab.close();
+  }
+
+  step('a contact removed elsewhere says so when it is saved here, and the media team removes one');
+  await reload(media.page);
+  await media.page.waitForSelector('.clist .contact');
+  assert.deepEqual(await outlets(media.page), ['Another Heritage Paper', 'Example Heritage Weekly', 'Sample Borough Paper', 'Demo City Radio']);
+  await card(media.page, 'Another Heritage Paper').getByRole('button', { name: 'Edit Another Heritage Paper' }).click();
+  await media.page.waitForSelector('#gc-drawer:not([hidden]) #k-outlet');
+  await server.sql(`delete from public.cal_contacts where outlet = 'Another Heritage Paper'`);
+  await media.page.fill('#k-phone', '212-555-0100');
+  await D(media.page).getByRole('button', { name: 'Save changes' }).click();
+  await toast(media.page, /^That contact is no longer on the list\.$/);
+  await closed(media.page);
+  assert.deepEqual(await outlets(media.page), ['Example Heritage Weekly', 'Sample Borough Paper', 'Demo City Radio'], 'its card is gone with it');
+  await card(media.page, 'Sample Borough Paper').getByRole('button', { name: 'Edit Sample Borough Paper' }).click();
+  await media.page.waitForSelector('#gc-drawer:not([hidden]) #k-outlet');
+  await D(media.page).getByRole('button', { name: 'Delete' }).click();
+  await D(media.page).getByRole('button', { name: 'Remove contact' }).click();
+  await toast(media.page, /^Sample Borough Paper removed$/);
+  await closed(media.page);
+  assert.deepEqual(await onList(), ['Demo City Radio', 'Example Heritage Weekly']);
+
+  step('an import with a row the database refuses saves nothing and names the row; put right, it updates and adds');
+  const csv = (rows) => ({ name: 'second.csv', mimeType: 'text/csv', buffer: Buffer.from(['Outlet,Phone,Priority Tier', ...rows].join('\r\n'), 'utf8') });
+  await media.page.setInputFiles('#gc-contacts-file', csv(['Placeholder TV 9,212-555-0104,A', 'X,212-555-0105,B', 'demo city radio,646-555-0103,A']));
+  await media.page.waitForSelector('.cimport [data-act="contacts-import-run"]');
+  assert.match(await media.page.locator('.cimport').innerText(), /3 outlets found: 2 to add, 1 already on the list \(1 would change\)\./);
+  await media.page.locator('.cimport [data-act="contacts-import-run"]').click();
+  await media.page.waitForSelector('.cimport [role="alert"]');
+  assert.equal(await media.page.locator('.cimport [role="alert"]').innerText(), 'Row 2 (X): Give the outlet a name.');
+  assert.deepEqual(await onList(), ['Demo City Radio', 'Example Heritage Weekly'], 'the row before the bad one was not kept either');
+  assert.equal(await media.page.locator('.cimport [data-act="contacts-import-run"]').isEnabled(), true);
+  await media.page.locator('.cimport').getByRole('button', { name: 'Cancel' }).click();
+  await media.page.setInputFiles('#gc-contacts-file', csv(['Placeholder TV 9,212-555-0104,A', 'demo city radio,646-555-0103,A', 'Example Heritage Weekly,212-555-0199,A']));
+  await media.page.waitForSelector('.cimport [data-act="contacts-import-run"]');
+  assert.match(await media.page.locator('.cimport').innerText(), /3 outlets found: 1 to add, 2 already on the list \(1 would change\)\./);
+  await media.page.locator('.cimport [data-act="contacts-import-run"]').click();
+  await toast(media.page, /^Imported: 1 added, 1 updated\. 1 already matched\.$/);
+  assert.deepEqual(await outlets(media.page), ['Demo City Radio', 'Example Heritage Weekly', 'Placeholder TV 9'], 'the radio station moved up to Tier A, under its own spelling');
+  const after = await one(`select tier, phone, emails, updated_by from public.cal_contacts where id = $1`, [radio.id]);
+  assert.deepEqual(after, { tier: 'A', phone: '646-555-0103', emails: 'newsroom@cityradio.example', updated_by: staffUser.id }, 'a column the sheet lacks left its field alone');
+  await media.page.locator(`.tab[data-view="${viewBeforeContacts}"]`).click();
+}
+
 // ------------------------------------------------------------------ a second device
 step('signing in on a laptop needs the right PIN, and signs out the phone');
 const laptop = await open('laptop', DESKTOP);
@@ -1023,4 +1238,4 @@ if (errors.length) {
   console.error('Browser errors:\n' + errors.join('\n'));
   process.exit(1);
 }
-console.log('Live mode passed: visitors locked out, the page before and after the events migration, a brother who views, a chair who requests with files and adds an event, coverage and assignments, the media playbook, the media team, and Results.');
+console.log('Live mode passed: visitors locked out, the page before and after the events migration, a brother who views, a chair who requests with files and adds an event, coverage and assignments, the media playbook, the media contacts before and after their migration, the media team, and Results.');

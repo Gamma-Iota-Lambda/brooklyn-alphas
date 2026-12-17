@@ -26,6 +26,7 @@ This folder holds everything the live mode needs:
 | `migrations/20261118000400_photo_drop_video.sql` | Photo drop: the party committee adds videos to the slideshow from the review page. Each row says whether it is a photo or a video, the videos get limits of their own, and the bucket takes MP4 and MOV files |
 | `migrations/20261120000100_photo_drop_large_videos.sql` | Photo drop: a video can be larger than 2 GB. The column that keeps a file's size becomes a bigint, and the two functions that stopped the limit at 2 GB take the setting at its word. It changes no limit by itself |
 | `migrations/20261213000100_calendar_events.sql` | Events on the calendar, whether each needs the media committee to shoot it, who is on the media committee, assigning posts and events, and the emails that go with them |
+| `migrations/20261217000100_media_contacts.sql` | The media contacts (the Contacts tab): the outlets the chapter pitches, read by the media team alone and written through three functions |
 | `seed.sql` | The 128 planned posts for October 2026 to August 2027 |
 | `setup/1-codes.sql` | Sets the chapter code and the media code |
 | `setup/2-request-emails.sql` | Saves the Resend API key that request emails and directory greetings use |
@@ -40,7 +41,7 @@ This folder holds everything the live mode needs:
 - **Brothers** sign in once with the chapter code, their name, and a PIN of 4 to 6 digits. They view the whole calendar, including captions and notes, every event, and who is assigned to each post and event. On another phone or computer they sign in with their name and PIN. A name stays signed in on one device at a time.
 - **Committee chairs** are brothers the media team has marked as chairs. They sign in the same way. They also see the request queue, send post requests with photos, videos, or PDFs attached, and edit their own requests until the media team reviews them. Every request comes from a chair. Chairs also add events, and change or remove the events they added.
 - **The media committee** is the media team plus the Brothers the media team marks in Manage access. A marked Brother keeps signing in with his name and PIN. Posts and event coverage can be assigned to him, he sees what is assigned to him and which events still need coverage, and he gets no media team powers.
-- **The media team** signs in with an email and password, then enters the media code once. They add and edit posts, add and change any event, review requests, open request files, choose the chairs and the media committee, assign posts and event coverage, keep the media playbook, reset PINs, and remove brothers.
+- **The media team** signs in with an email and password, then enters the media code once. They add and edit posts, add and change any event, review requests, open request files, choose the chairs and the media committee, assign posts and event coverage, keep the media playbook and the media contacts, reset PINs, and remove brothers.
 
 The database enforces all of this, down to who can open each file. The page only shows what the database allows.
 
@@ -65,6 +66,38 @@ The **Playbook** tab holds the chapter's media playbook, one PDF, for the media 
 - The tab opens the file through a link that lasts an hour, and makes a new link as that one runs out.
 - Each file is named for when it was added, as in `docs/media-playbook-20261217T180233-ab12.pdf`, and the tab shows the newest. A file dropped into `docs/` from the Supabase dashboard shows up too if its name follows that pattern.
 - To open the playbook to chairs or to every Brother later, add a `select` rule on `storage.objects` for `docs/` in a new migration, and change `canPlaybook` in `assets/calendar/app.js` to match.
+
+## Media contacts
+
+The **Contacts** tab holds the outlets the chapter pitches, for the media team: each outlet's desk address, phone, website, beats, priority tier, and pitch notes, and how far those details were confirmed the last time someone checked. Committee chairs, Brothers on the media committee, and other Brothers get neither the tab nor a row.
+
+- The sixteenth migration, `migrations/20261217000100_media_contacts.sql`, adds the `cal_contacts` table and three functions. It only adds: every post, event, request, Brother, code, and setting stays as it was.
+- The list is not in this repository, which is public, and the migration brings no outlet of its own. It comes in through **Import a spreadsheet** on the tab. Keep it that way: no file of contacts belongs here, and the tests and the demo use made-up outlets with `.example` addresses and 555-01 phone numbers.
+- The media team reads the table under row level security. Every change goes through `cal_contact_save`, `cal_contact_delete`, or `cal_contacts_import`, and each checks for a media team login first. No sign-in writes to the table directly, the media team's included.
+- An outlet's name is its key, whatever the capitals: the list never holds two rows for one outlet.
+- The page and the migration can go out in either order. Until the migration has run, the tab says which file to run and offers nothing else.
+
+To load the list:
+
+1. **Run the SQL.** In SQL Editor, run `migrations/20261217000100_media_contacts.sql` in a new query.
+2. **Save the Contacts sheet as a CSV.** Open the chapter's contacts workbook and go to its Contacts sheet. In Google Sheets, choose File, Download, Comma Separated Values. In Excel, choose File, Save As, CSV UTF-8. Keep the CSV out of the repository.
+3. **Import it.** Sign in as the media team, open Contacts, choose **Import a spreadsheet**, and pick the CSV. The tab shows what it read before anything is saved: how many outlets it would add, which outlets already on the list it would change and in which columns, any column it has no place for, and any cell it left out and why. Then choose **Import**.
+
+How an import reads a file:
+
+- The columns it knows are the workbook's: Outlet, Ownership/Type, Borough/Reach, Email(s), Phone, Website, Pitch Notes, Priority Tier, Black-Owned/Centric, Beats, X/Twitter, Instagram, and Facebook, and for the last check, Status, Date Checked, Notes, and Source. It also reads the names the workbook's last check gave three of those: Verification Status, Last Checked, and Verification Notes. Only Outlet has to be there.
+- A row whose outlet is already on the list updates that outlet, under the list's own spelling of the name. The rest are added.
+- An import changes only the columns the file has. An empty cell in a column the file has clears that field. A row that matches the list already is left alone.
+- A dash in a cell reads as empty. A tier other than A, B, or C, a website that is not a link, a status it does not know, and a date it cannot read are left out, and the tab says so before the import.
+- One row the database refuses stops the whole import, and the message names the row. Nothing from that file is saved.
+- An older copy of the workbook would put older details back. The tab lists what a file would change before it is imported, so read that list when it is longer than expected.
+- Excel's plain CSV is in the Windows character set. The tab reads it and says that it did; if an accent or a dash comes out wrong, save the sheet as CSV UTF-8 and import it again.
+
+Day to day:
+
+- **Add a contact** and each card's **Edit** change one outlet. **Download CSV** saves the whole list with the workbook's headings, and that file imports back as it is. A cell a spreadsheet would run as a formula gets a single quote in front, the same as in the calendar's own spreadsheet.
+- The line at the top of the tab counts the list by status and says when the oldest check falls a quarter behind, the playbook's schedule for checking the list again.
+- To open the list to chairs or to every Brother later, change the `select` rule on `cal_contacts` in a new migration, and change `canContacts` in `assets/calendar/app.js` to match. Think first: the list holds other people's contact details.
 
 ## Request emails
 
@@ -266,10 +299,11 @@ Plan on about 30 minutes.
    5. `migrations/20261030000100_brother_directory.sql`
    6. `migrations/20261114000100_social_sync_health.sql`
    7. `migrations/20261213000100_calendar_events.sql`
-   8. `seed.sql`
-   9. `setup/1-codes.sql`, after replacing both placeholder phrases with your own. The chapter code is for every brother, so make it easy to say out loud. The media code is for the media team only, so make it a long phrase.
+   8. `migrations/20261217000100_media_contacts.sql`
+   9. `seed.sql`
+   10. `setup/1-codes.sql`, after replacing both placeholder phrases with your own. The chapter code is for every brother, so make it easy to say out loud. The media code is for the media team only, so make it a long phrase.
 
-   A project that already ran some of these runs only the migrations it hasn't, in order. Posts, requests, brothers, and codes all stay. After the second migration, brothers start as viewers, so mark the chairs in Manage access. After the events migration, no one is on the media committee, so mark its Brothers in Manage access too; see Events, coverage, and assignments above. Request emails also need `setup/2-request-emails.sql`; see Request emails above. Results also need the Edge Function and its secrets; see Instagram and Threads results above. The School Daze photo drop has its own two migrations, setup file, and Edge Function; see Photo drop above.
+   A project that already ran some of these runs only the migrations it hasn't, in order. Posts, requests, brothers, and codes all stay. After the second migration, brothers start as viewers, so mark the chairs in Manage access. After the events migration, no one is on the media committee, so mark its Brothers in Manage access too; see Events, coverage, and assignments above. After the contacts migration, the Contacts tab is empty until the media team imports the list; see Media contacts above. Request emails also need `setup/2-request-emails.sql`; see Request emails above. Results also need the Edge Function and its secrets; see Instagram and Threads results above. The School Daze photo drop has its own two migrations, setup file, and Edge Function; see Photo drop above.
 3. **Turn on brother sign-in.** Under Authentication, open Sign In / Providers and turn on **Allow anonymous sign-ins**. Brothers don't create accounts; the chapter code and their PIN are their sign-in. Supabase allows 30 of these sign-ins per hour from one internet connection. Before a chapter meeting where many brothers sign in on the same Wi-Fi, raise that under Authentication, then Rate Limits.
 4. **Make media team logins simple.** In the same Sign In / Providers section, open Email and turn off **Confirm email**. The media code already decides who joins the media team. (If you keep confirmation on, set the Site URL under Authentication, then URL Configuration, to `https://www.gil1906.org/calendar.html`, so the confirmation link brings people back to the calendar.)
 5. **Connect the page.** Open the Connect button at the top of the project, or Project Settings, then API Keys. Copy the **Project URL** and the **publishable key** (it starts with `sb_publishable_`; the legacy `anon` key also works) into `assets/calendar/config.js`. Both are meant to be public. Never put a secret or `service_role` key in the page. Commit the change on a branch, open a pull request, and merge it; Vercel deploys in a minute or two.
@@ -305,14 +339,16 @@ From the repository root:
 ```bash
 npm install --no-save @electric-sql/pglite@0.5.8 playwright@1.56.0
 npx playwright install chromium        # once
-node --test "tests/calendar/*.test.mjs"  # 193 tests: access rules, sign-in, chairs, requests, files, the playbook, review, upgrading, emails, events, coverage, assignments, results, the Edge Functions, the Results account states, the directory, the photo drop, and the site's menus
+node --test "tests/calendar/*.test.mjs"  # 203 tests: access rules, sign-in, chairs, requests, files, the playbook, the media contacts, review, upgrading, emails, events, coverage, assignments, results, the Edge Functions, the Results account states, the directory, the photo drop, and the site's menus
 node tests/calendar/demo-smoke.mjs     # the demo in a real browser, at desktop and phone widths
-node tests/calendar/live-smoke.mjs     # live mode against a local stand-in for Supabase, before and after the events migration
+node tests/calendar/live-smoke.mjs     # live mode against a local stand-in for Supabase, before and after the events migration and the contacts migration
 node tests/calendar/photo-drop-smoke.mjs  # the School Daze photo drop: a guest, an organizer, the slideshow, and a video from the committee
 ```
 
 The database tests run the real migrations and seed in PGlite, Postgres compiled to WebAssembly, with a small stand-in for Supabase's sign-in, storage, Vault, pg_net, and pg_cron. The pg_net stand-in records each request instead of sending it. The Edge Function tests run `functions/calendar-social/social.js` in Node against the same database, with Instagram and Threads simulated by `tests/calendar/meta-sim.mjs`: sign-in, token renewal, the nightly sync, expired and rate-limited tokens, Meta refusing every request, and what the media team sees when something goes wrong. The live browser test runs the same database behind a local imitation of Supabase's Data API, sign-in, and file storage. It starts on a database that has not run the events migration, because the page can go out before it: posts work and nothing about events shows. Then the migration runs, and the test walks through a visitor, the media team adding an event that needs coverage, a Brother who sees it and whose writes the database refuses, the same Brother as a chair who sends files and adds his committee's event, the media team putting him on the media committee and assigning him an event and a post, what he finds under Assigned to me, a Brother on two devices, and his removal, which keeps his event and takes his assignments off. Then the media team connects Instagram and Threads through the real Edge Function, matches a post by hand, refreshes, sees Not updating while Meta refuses requests and Connected again once it stops, and disconnects. Add `SCREENSHOTS=some-folder` to either browser test to save screenshots.
 
 Events, coverage, and assignments have two test files. `events.test.mjs` runs the events migration on a calendar already in use and checks that nothing that was there changes, then every rule and refusal, who reads and writes what, and each email line by line. `events-page.test.mjs` runs the page's two back ends side by side in Node, the demo and live mode against the real database: the same event and assignment read the same from both, each refuses the same things in the same words, both offer the page the same methods, and `COVERAGE` in `data.js` matches what the database accepts. A rule changed on one side only fails there.
+
+The media contacts have a test file of their own, `contacts.test.mjs`. It checks the rules the page and the demo share in `assets/calendar/contacts.js`: reading the workbook's columns, the cells an import leaves out, a file saved as UTF-8 or as Windows text, the download and that it imports back unchanged, and searching. Then it runs the contacts migration on a calendar already in use and checks that nothing else changes, that only a media team login reads a row, that no sign-in writes to the table directly, every refusal in the words the page shows, and that an import adds, updates, leaves a matching row alone, and saves nothing when one row is bad. Both browser tests walk through the tab, and the live one starts before the migration has run. Every outlet in the tests and the demo is made up.
 
 The photo drop's tests work the same way. `photo-drop.test.mjs` runs its four migrations in PGlite: the three codes, every reason a photo is refused and the order they come in, a photo sent twice, the limits, closing by the switch and by the clock, review, the slideshow's list, the committee's videos (their checks, their own limits, and that they never take a guest's place), and that no API role gets near any of it. `photo-drop-function.test.mjs` runs `functions/photo-drop/drop.js` in Node against the same database, with Storage simulated by `tests/calendar/storage-sim.mjs`: a full send, each refusal, a repeat, a Storage failure partway, the review actions, deleting and the sweep for leftover files, the slideshow's list, a video's three steps and each way they can fail or cross, a video sent in pieces as a resumable upload, the function deployed before or after the videos' migration, reading every upload to its end, and what never reaches the log. `photo-drop-smoke.mjs` is the browser test for the three School Daze pages, against the same local stand-in as the live test: a guest sends photos from a phone, an organizer reviews them, the slideshow plays the approved one and picks up another at its next check, an organizer adds a video that a second slideshow plays in real time, and closing and both kinds of deleting leave nothing behind. It doesn't cover the slideshow on a slow or failing connection.

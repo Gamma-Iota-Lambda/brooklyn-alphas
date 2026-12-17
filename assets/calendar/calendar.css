@@ -564,6 +564,30 @@
 .gc .pbook .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .gc .pbook .empty .hint { margin-top: 4px; }
 
+/* media contacts: the outlets the chapter pitches, for the media team */
+.gc .contacts .rhead .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.gc .csum { margin: 0; color: var(--muted); font-size: 13.5px; }
+.gc .csum b, .gc .contacts .note b { color: var(--fg); font-weight: 600; }
+.gc .cfilters .search { flex: 1 1 240px; max-width: 340px; }
+.gc .clist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.gc .contact { gap: 8px; }
+.gc .contact-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.gc .contact-head h3 { font-size: 17px; overflow-wrap: anywhere; }
+.gc .contact-head .btn { flex: none; margin: -4px -8px 0 0; }
+.gc .tier { padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; }
+.gc .cs-verified { --s: var(--s-ready); } .gc .cs-partly { --s: var(--s-info); } .gc .cs-unconfirmed { --s: var(--danger); } .gc .cs-unchecked { --s: var(--s-skipped); }
+.gc .ways { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 14px; }
+.gc .ways dt { padding-top: 1px; color: var(--muted); font-size: 12.5px; }
+.gc .ways dd { margin: 0; overflow-wrap: anywhere; }
+.gc .contact .pitch { margin: 0; font-size: 14px; }
+.gc .cimport { gap: 10px; max-width: 760px; }
+.gc .cimport p { margin: 0; }
+.gc .cimport .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.gc .cimport details { font-size: 13.5px; }
+.gc .cimport details ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+.gc .kcheck { display: flex; flex-direction: column; gap: 14px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-sm); }
+.gc .kcheck legend { padding: 0 6px; font-size: 13.5px; font-weight: 500; }
+
 /* charts: thin marks, hairline grid, values in text colors */
 .gc .viz { position: relative; width: 100%; }
 .gc .viz-svg { display: block; overflow: visible; }

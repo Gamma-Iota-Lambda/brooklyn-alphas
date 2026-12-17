@@ -1,7 +1,7 @@
 // GIL content calendar: the page behind calendar.html.
-// Renders the month board, agenda, requests, results, the media team's playbook, and guide, plus
-// the drawers for posts, events, requests, platform posts, sign-in, and managing access. The
-// calendar holds two kinds of entry:
+// Renders the month board, agenda, requests, results, the media team's playbook and contacts, and
+// guide, plus the drawers for posts, events, requests, platform posts, contacts, sign-in, and
+// managing access. The calendar holds two kinds of entry:
 // posts (what goes out on @gil1906) and events (what the chapter is doing, added by committee chairs
 // and the media team, with a way to ask the media committee to shoot them). Posts and event coverage
 // can be assigned to people on the media committee. With Supabase settings in config.js it runs live
@@ -14,6 +14,10 @@ import { LiveApi } from './api-live.js';
 import { DemoApi } from './api-demo.js';
 import { chartHTML, barsHTML, drawCharts, initCharts, resetCharts, fmtNum, fmtCompact } from './charts.js';
 import { syncHealth } from './sync-health.js';
+import {
+  TIERS, CONTACT_STATUSES, CONTACT_STATUS, PLACES, placesIn, beatsIn, blankContact, checkContact, contactMatches, sortContacts,
+  readContactSheet, parseCsv, sheetText, contactChanges, contactsCsv, telHref
+} from './contacts.js';
 
 const config = window.GIL_CALENDAR_CONFIG || {};
 const api = config.supabaseUrl && config.supabaseKey ? new LiveApi(config) : new DemoApi();
@@ -70,7 +74,7 @@ const store = {
 // ---------------------------------------------------------------- state
 const now = new Date();
 const narrow = () => window.matchMedia('(max-width: 760px)').matches;
-const VIEWS = ['calendar', 'agenda', 'requests', 'results', 'playbook', 'guide'];
+const VIEWS = ['calendar', 'agenda', 'requests', 'results', 'playbook', 'contacts', 'guide'];
 // The address names the view, as in calendar.html#agenda. "#signin" is not a view: the site's
 // Sign in menu sends it from every page to ask for the sign-in drawer (see signinFromHash).
 const hashView = (location.hash || '').replace('#', '');
@@ -101,6 +105,8 @@ const freshResults = () => {
 // The media playbook: the file the tab shows, the link that opens it (good for an hour), and what
 // an upload is doing.
 const freshPlaybook = () => ({ loaded: false, loading: false, error: '', file: null, url: '', urlAt: 0, busy: false, problem: '' });
+// The media contacts: the rows, the filters above them, and a spreadsheet waiting to be imported.
+const freshContacts = () => ({ loaded: false, loading: false, error: '', rows: [], f: { q: '', tier: '', place: '', beat: '', status: '', black: false }, importing: null });
 const storedView = store.get('view', '');
 const savedCats = store.get('cats', null);
 const storedCats = [].concat(savedCats || []).filter((k) => CAT[k]);
@@ -130,6 +136,7 @@ const S = {
   access: { members: null, staff: null, error: '', pending: null },
   results: freshResults(),
   playbook: freshPlaybook(),
+  contacts: freshContacts(),
   refreshing: false
 };
 // Roles: visitors see nothing; brothers (member) view; committee chairs also request and add events;
@@ -145,6 +152,8 @@ const canAddEvent = () => eventsOn() && (isStaff() || isChair());
 const onMediaCommittee = () => isStaff() || (signedIn() && !!S.me && S.me.media === true);
 // The playbook is the media team's alone: a Brother on the media committee doesn't get it.
 const canPlaybook = () => isStaff() && typeof api.playbook === 'function';
+// So are the media contacts, which hold other people's details.
+const canContacts = () => isStaff() && typeof api.contacts === 'function';
 
 // ---------------------------------------------------------------- data shaping
 function normPost(d) {
@@ -419,6 +428,7 @@ function renderShell() {
     if (b.dataset.view === 'requests') b.hidden = !canRequest();
     if (b.dataset.view === 'results') b.hidden = !isStaff();
     if (b.dataset.view === 'playbook') b.hidden = !canPlaybook();
+    if (b.dataset.view === 'contacts') b.hidden = !canContacts();
   }
   let badge = 0;
   if (isStaff()) badge = S.requests.filter((r) => r.status === 'new').length;
@@ -459,11 +469,12 @@ function renderShell() {
 }
 
 function render() {
-  // Only chairs and the media team have a Requests view, and only the media team has Results and
-  // the Playbook.
+  // Only chairs and the media team have a Requests view, and only the media team has Results, the
+  // Playbook, and Contacts.
   if (S.view === 'requests' && S.role !== 'loading' && signedIn() && !canRequest()) S.view = narrow() ? 'agenda' : 'calendar';
   if (S.view === 'results' && S.role !== 'loading' && signedIn() && !isStaff()) S.view = narrow() ? 'agenda' : 'calendar';
   if (S.view === 'playbook' && S.role !== 'loading' && signedIn() && !canPlaybook()) S.view = narrow() ? 'agenda' : 'calendar';
+  if (S.view === 'contacts' && S.role !== 'loading' && signedIn() && !canContacts()) S.view = narrow() ? 'agenda' : 'calendar';
   renderShell(); renderMain(); renderRail();
 }
 
@@ -486,6 +497,7 @@ function renderMain() {
   if (S.view === 'guide') return renderGuide();
   if (S.view === 'requests') return renderRequests();
   if (S.view === 'playbook') return renderPlaybook();
+  if (S.view === 'contacts') return renderContacts();
   if (S.loadError) {
     el.view.innerHTML = emptyHTML('Connection', 'The calendar could not load', `${esc(S.loadError)} Reload the page to try again.`, '<div class="btns"><button class="btn" data-act="reload">Reload</button></div>');
     return;
@@ -1172,7 +1184,7 @@ function renderPlaybook() {
   const P = S.playbook;
   if (!P.loaded) {
     el.view.innerHTML = emptyHTML('Media playbook', 'Getting the playbook', 'The file shows here in a moment.');
-    if (!P.loading) loadPlaybook().then(redrawPlaybook);
+    if (!P.loading && canPlaybook()) loadPlaybook().then(redrawPlaybook);
     return;
   }
   const head = `<div class="rhead"><div><p class="eyebrow">Media team only</p><h2>Media playbook</h2>
@@ -1205,6 +1217,354 @@ function renderPlaybook() {
   </div>`;
   // The link runs out after an hour. A redraw past 50 minutes makes a new one.
   if (!P.loading && !P.busy && Date.now() - P.urlAt > LINK_MS) loadPlaybook().then(redrawPlaybook);
+}
+
+// ---------------------------------------------------------------- media contacts (media team)
+// The outlets the chapter pitches: a table only the media team can read, written through database
+// functions. The list comes in through Import, from the chapter's workbook, and is never in this
+// repository. Chairs and Brothers get neither the tab nor the rows.
+const redrawContacts = () => { if (S.view === 'contacts') renderMain(); };
+const longDay = (d) => fmt(d, { month: 'long', day: 'numeric', year: 'numeric' });
+const CONTACTS_SETUP = 'Run supabase/migrations/20261217000100_media_contacts.sql in the Supabase SQL Editor, then reload this page.';
+
+// A second call while one is under way gets the same answer.
+let contactsLoading = null;
+function loadContacts() {
+  const K = S.contacts;
+  if (!canContacts()) return Promise.resolve();
+  if (K.loading && contactsLoading) return contactsLoading;
+  K.loading = true;
+  contactsLoading = (async () => {
+    try {
+      K.rows = sortContacts(await api.contacts());
+      K.error = '';
+    } catch (e) {
+      // A refresh that fails leaves the list on the page as it is. Only a first load shows the reason.
+      if (!K.loaded) K.error = e.message || 'The contacts could not load.';
+    }
+    K.loaded = true;
+    K.loading = false;
+  })();
+  return contactsLoading;
+}
+
+const contactsShown = () => S.contacts.rows.filter((c) => contactMatches(c, S.contacts.f));
+const contactFiltersOn = () => { const f = S.contacts.f; return !!(f.q || f.tier || f.place || f.beat || f.status || f.black); };
+
+function contactCardHTML(c) {
+  const st = CONTACT_STATUS[c.status] || CONTACT_STATUS.unchecked;
+  // Each address in the cell becomes a link; the words around them stay as they are.
+  const mail = String(c.emails || '').split(/([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/gi).map((p, i) => (i % 2 ? `<a href="mailto:${esc(p)}">${esc(p)}</a>` : esc(p))).join('');
+  const tel = telHref(c.phone);
+  const site = safeUrl(c.website);
+  const socials = [['X', c.x], ['Instagram', c.instagram], ['Facebook', c.facebook]].map(([label, u]) => [label, safeUrl(u)]).filter(([, u]) => u);
+  const way = (label, html) => (html ? `<dt>${label}</dt><dd>${html}</dd>` : '');
+  const checked = c.checkedOn ? `Checked ${esc(longDay(c.checkedOn))}.` : '';
+  const src = safeUrl(c.source);
+  const source = src ? ` <a href="${esc(src)}" target="_blank" rel="noopener">Source</a>` : (c.source ? ` Source: ${esc(c.source)}` : '');
+  return `<li class="card contact" data-contact="${esc(c.id)}">
+    <div class="contact-head"><h3>${esc(c.outlet)}</h3><button class="btn small quiet" data-act="contact-edit" data-id="${esc(c.id)}" aria-label="Edit ${esc(c.outlet)}">Edit</button></div>
+    <div class="tags">${c.tier ? `<span class="tier">Tier ${esc(c.tier)}</span>` : ''}<span class="pill cs-${esc(c.status)}">${esc(st.label)}</span>${c.blackOwned ? '<span class="tag">Black-owned or centric</span>' : ''}</div>
+    ${c.kind || c.reach ? `<p class="csub">${esc([c.kind, c.reach].filter(Boolean).join(' · '))}</p>` : ''}
+    <dl class="ways">
+      ${way('Email', mail)}
+      ${way('Phone', c.phone ? (tel ? `<a href="${esc(tel)}">${esc(c.phone)}</a>` : esc(c.phone)) : '')}
+      ${way('Web', site ? `<a href="${esc(site)}" target="_blank" rel="noopener">${esc(site.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '').slice(0, 48))}</a>` : '')}
+      ${way('Social', socials.map(([label, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${label}</a>`).join(' · '))}
+      ${way('Beats', esc(c.beats))}
+    </dl>
+    ${c.pitchNotes ? `<p class="pitch">${esc(c.pitchNotes)}</p>` : ''}
+    ${checked || c.checkNotes || source ? `<p class="hint">${checked}${c.checkNotes ? ` ${esc(c.checkNotes)}` : ''}${source}</p>` : ''}
+  </li>`;
+}
+
+// The count and the cards. Typing in the search box redraws only this part, so the box keeps its place.
+function contactListHTML() {
+  const K = S.contacts, shown = contactsShown();
+  const count = contactFiltersOn() ? `Showing ${shown.length} of ${plural(K.rows.length, 'outlet')}.` : `${plural(K.rows.length, 'outlet')}, Tier A first.`;
+  const list = shown.length
+    ? `<ul class="clist">${shown.map(contactCardHTML).join('')}</ul>`
+    : emptyHTML('Media contacts', 'No outlet matches', 'Change the search or the filters to see more.', '<div class="btns"><button class="btn" data-act="c-clear">Clear the filters</button></div>');
+  return `<p class="csub" id="gc-ccount" role="status">${esc(count)}</p>${list}`;
+}
+// The page then matches what a full redraw would draw, so the next one has nothing to do.
+function drawContactList() {
+  const box = $('#gc-cresults', el.view);
+  if (!box) return;
+  box.innerHTML = contactListHTML();
+  contactsDrew = contactsHTML();
+}
+
+// How much of the list is confirmed, and when the playbook's quarterly re-check falls due.
+function contactSummaryHTML() {
+  const rows = S.contacts.rows;
+  const parts = CONTACT_STATUSES.map((s) => [rows.filter((c) => c.status === s.key).length, s.label.toLowerCase()]).filter(([n]) => n).map(([n, l]) => `${n} ${l}`);
+  const dates = rows.map((c) => c.checkedOn).filter((d) => parse(d)).sort();
+  let check = 'No outlet has a check on record yet. The playbook calls for a re-check every quarter.', late = false;
+  if (dates.length) {
+    const due = parse(dates[0]);
+    due.setMonth(due.getMonth() + 3);
+    late = iso(due) < todayISO();
+    check = `The oldest check on the list is from ${longDay(dates[0])}. The playbook calls for a re-check every quarter, so ${late ? 'one is due now' : `the next is due by ${longDay(iso(due))}`}.`;
+  }
+  return `<p class="${late ? 'note' : 'csum'}" id="gc-csum"><b>${esc(plural(rows.length, 'outlet'))}:</b> ${esc(parts.join(', '))}. ${esc(check)}</p>`;
+}
+
+function contactFiltersHTML() {
+  const K = S.contacts, f = K.f;
+  const places = PLACES.filter((p) => K.rows.some((c) => placesIn(c.reach).includes(p)));
+  const beats = [...new Map(K.rows.flatMap((c) => beatsIn(c.beats)).map((b) => [b.toLowerCase(), b])).values()].sort((a, b) => a.localeCompare(b));
+  // A filter whose choice left the list, after an edit or an import, lets go.
+  if (f.place && !places.includes(f.place)) f.place = '';
+  if (f.beat && !beats.some((b) => b.toLowerCase() === f.beat.toLowerCase())) f.beat = '';
+  const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
+  return `<div class="rfilters cfilters">
+    <div class="search"><label class="sr" for="gc-cq">Search contacts</label><input id="gc-cq" type="search" placeholder="Search outlets, beats, and notes" autocomplete="off" value="${esc(f.q)}"></div>
+    <div class="fgroup" role="group" aria-label="Tier"><span>Tier</span>${[['', 'All'], ...TIERS.map((t) => [t.key, t.key])].map(([v, l]) => seg('c-tier', 'tier', v, l, f.tier)).join('')}</div>
+    <div class="selects">
+      <label class="sr" for="gc-c-place">Borough or reach</label><select id="gc-c-place">${opt('', 'Everywhere', f.place)}${places.map((p) => opt(p, p, f.place)).join('')}</select>
+      <label class="sr" for="gc-c-beat">Beat</label><select id="gc-c-beat">${opt('', 'All beats', f.beat)}${beats.map((b) => opt(b, b, f.beat)).join('')}</select>
+      <label class="sr" for="gc-c-status">Status</label><select id="gc-c-status">${opt('', 'Any status', f.status)}${CONTACT_STATUSES.map((s) => opt(s.key, s.label, f.status)).join('')}</select>
+      <button class="seg mini" data-act="c-black" aria-pressed="${f.black}">Black-owned or centric</button>
+    </div>
+  </div>`;
+}
+
+// What a chosen spreadsheet holds, before anything is saved.
+function contactImportHTML() {
+  const imp = S.contacts.importing;
+  if (!imp) return '';
+  const close = `<button class="btn quiet" data-act="contacts-import-cancel">${imp.error ? 'Close' : 'Cancel'}</button>`;
+  if (imp.error) {
+    return `<div class="card cimport" role="region" aria-label="Import"><h3>${esc(imp.name)}</h3><p class="hint bad" role="alert">${esc(imp.error)}</p>
+      <div class="btns"><button class="btn" data-act="contacts-import">Choose another file</button>${close}</div></div>`;
+  }
+  // What the file would do to the list: the outlets it adds, and for each one already there, the
+  // fields it would change. An older copy of the workbook shows up here before it overwrites anything.
+  const byName = new Map(S.contacts.rows.map((c) => [c.outlet.toLowerCase(), c]));
+  const known = imp.rows.map((r) => [byName.get(r.outlet.toLowerCase()), r]).filter(([cur]) => cur);
+  const changed = known.map(([cur, r]) => [cur.outlet, contactChanges(cur, r)]).filter(([, fields]) => fields.length);
+  const update = known.length, add = imp.rows.length - update;
+  const found = `<p>${esc(plural(imp.rows.length, 'outlet'))} found: ${add} to add${update ? `, ${update} already on the list (${changed.length || 'none'} would change)` : ''}.</p>`;
+  const unused = `${imp.unknown.length ? `<p class="hint">Columns not used: ${esc(imp.unknown.join(', '))}.</p>` : ''}${imp.windows
+    ? '<p class="hint">This file is not saved as UTF-8, so it was read as Windows text. If an accent or a dash comes out wrong on the list, save the sheet as CSV UTF-8 and import it again.</p>' : ''}`;
+  const fold = (title, items) => (items.length ? `<details><summary>${esc(title)}</summary><ul>${items.map(([who, what]) => `<li><b>${esc(who)}:</b> ${esc(what)}</li>`).join('')}</ul></details>` : '');
+  const notes = fold(`${plural(imp.notes.length, 'note')} on what was read`, imp.notes);
+  if (!add && !changed.length) {
+    return `<div class="card cimport" role="region" aria-label="Import"><h3>${esc(imp.name)}</h3>${found}
+      <p>The list already matches this file, so there is nothing to import.</p>${unused}${notes}
+      <div class="btns"><button class="btn" data-act="contacts-import">Choose another file</button><button class="btn quiet" data-act="contacts-import-cancel">Close</button></div></div>`;
+  }
+  return `<div class="card cimport" role="region" aria-label="Import">
+    <h3>Import ${esc(imp.name)}</h3>
+    ${found}
+    ${fold(`What would change on the list (${plural(changed.length, 'outlet')})`, changed.map(([who, fields]) => [who, fields.join(', ')]))}
+    ${unused}
+    ${notes}
+    ${imp.problem ? `<p class="hint bad" role="alert">${esc(imp.problem)}</p>` : ''}
+    <div class="btns"><button class="btn primary" data-act="contacts-import-run"${imp.busy ? ' disabled' : ''}>${imp.busy ? 'Importing' : `Import ${esc(plural(imp.rows.length, 'outlet'))}`}</button>${close}</div>
+  </div>`;
+}
+
+// Everything the tab shows once the list has loaded, from what the page holds now.
+function contactsHTML() {
+  const K = S.contacts;
+  const head = (extra = '') => `<div class="rhead"><div><p class="eyebrow">Media team only</p><h2>Media contacts</h2>
+    <p class="csub">The outlets the chapter pitches. Chairs and Brothers don't see this tab or the list.</p></div>${extra}</div>`;
+  if (K.error) {
+    return `<div class="results contacts">${head()}${NOT_SET_UP.test(K.error)
+      ? emptyHTML('Media contacts', 'Contacts need their database setup', CONTACTS_SETUP)
+      : emptyHTML('Connection', 'The contacts could not load', esc(K.error), '<div class="btns"><button class="btn" data-act="contacts-retry">Try again</button></div>')}</div>`;
+  }
+  const actions = `<div class="btns"><button class="btn primary" data-act="contact-add">${ICON.plus}Add a contact</button><button class="btn" data-act="contacts-import">Import a spreadsheet</button>${K.rows.length ? `<button class="btn" data-act="contacts-download">${ICON.down}Download CSV</button>` : ''}</div>`;
+  if (!K.rows.length) return `<div class="results contacts">${head(actions)}${contactImportHTML()}${K.importing ? '' : emptyHTML('Media contacts', 'No contacts here yet', "Save the Contacts sheet of the chapter's workbook as a CSV and import it, or add outlets one at a time.")}</div>`;
+  return `<div class="results contacts">${head(actions)}${contactImportHTML()}${contactSummaryHTML()}${contactFiltersHTML()}<div id="gc-cresults">${contactListHTML()}</div></div>`;
+}
+
+// What the tab last drew. A redraw that would change nothing is skipped, so a refresh in the
+// background leaves the page as it is: the words someone is copying stay selected, an open list
+// of notes stays open, and the keyboard keeps its place.
+let contactsDrew = '';
+function renderContacts() {
+  const K = S.contacts;
+  if (!K.loaded) {
+    contactsDrew = '';
+    el.view.innerHTML = emptyHTML('Media contacts', 'Getting the contacts', 'The list shows here in a moment.');
+    if (!K.loading && canContacts()) loadContacts().then(redrawContacts);
+    return;
+  }
+  const html = contactsHTML(), there = el.view.firstElementChild;
+  if (html === contactsDrew && there && there.classList.contains('contacts')) return;
+  // A redraw replaces the search box. If someone is typing in it, it keeps its focus and caret.
+  const box = document.activeElement && document.activeElement.id === 'gc-cq' ? document.activeElement : null;
+  const caret = box ? [box.selectionStart, box.selectionEnd] : null;
+  contactsDrew = html;
+  el.view.innerHTML = html;
+  if (caret) {
+    const again = $('#gc-cq', el.view);
+    if (again) { again.focus({ preventScroll: true }); try { again.setSelectionRange(caret[0], caret[1]); } catch { /* a search box some browsers give no caret */ } }
+  }
+}
+
+// Sets one filter from a button and puts focus back on the button, which the redraw replaced.
+function contactFilter(change, selector) {
+  change(S.contacts.f);
+  redrawContacts();
+  const again = selector && el.view.querySelector(selector);
+  if (again) again.focus();
+}
+
+// The file picker stays outside the view, for the reason the playbook's does.
+const contactsPick = document.createElement('input');
+contactsPick.type = 'file';
+contactsPick.accept = '.csv,text/csv';
+contactsPick.id = 'gc-contacts-file';
+contactsPick.hidden = true;
+contactsPick.tabIndex = -1;
+contactsPick.setAttribute('aria-hidden', 'true');
+contactsPick.addEventListener('change', () => {
+  const [picked] = contactsPick.files;
+  contactsPick.value = '';
+  if (picked) readContactsFile(picked);
+});
+(el.view.closest('.gc') || document.body).appendChild(contactsPick);
+
+async function readContactsFile(file) {
+  const K = S.contacts;
+  if (!canContacts()) return;
+  const name = String(file.name || 'spreadsheet').slice(0, 120);
+  const show = (imp) => {
+    if (S.contacts !== K) return;
+    K.importing = { name, rows: [], notes: [], unknown: [], error: '', problem: '', busy: false, windows: false, ...imp };
+    redrawContacts();
+    const next = el.view.querySelector('.cimport .btn');
+    if (next && S.view === 'contacts') next.focus();
+  };
+  if (/\.(xlsx|xlsm|xls|numbers|ods)$/i.test(name)) return show({ error: 'That is a spreadsheet workbook. Open it, go to its Contacts sheet, and save that sheet as a CSV: File, then Save As or Download, then CSV. Then import the CSV.' });
+  if (file.size > 2 * 1024 * 1024) return show({ error: 'That file is over 2 MB, more than a contacts list holds. Save only the Contacts sheet as a CSV.' });
+  let sheet;
+  try { sheet = sheetText(await file.arrayBuffer()); } catch { return show({ error: 'That file could not be read. Try saving the CSV again.' }); }
+  return show({ ...readContactSheet(parseCsv(sheet.text)), windows: sheet.windows });
+}
+
+async function runContactsImport() {
+  const K = S.contacts, imp = K.importing;
+  if (!imp || imp.error || imp.busy || !canContacts()) return;
+  imp.busy = true;
+  imp.problem = '';
+  redrawContacts();
+  try {
+    const done = await api.importContacts(imp.rows);
+    // A load that began before the import would still show the earlier list, so let it finish first.
+    if (K.loading && contactsLoading) await contactsLoading;
+    await loadContacts();
+    if (S.contacts !== K) return;
+    K.importing = null;
+    toast(`Imported: ${done.added} added, ${done.updated} updated.${done.unchanged ? ` ${done.unchanged} already matched.` : ''}`);
+  } catch (e) {
+    if (S.contacts !== K) return;
+    imp.busy = false;
+    imp.problem = NOT_SET_UP.test(e.message || '') ? `Contacts need their database setup. ${CONTACTS_SETUP}` : (e.message || 'The import did not go through. Try again.');
+  }
+  redrawContacts();
+  const next = el.view.querySelector('.cimport .btn, [data-act="contacts-import"]');
+  if (next && S.view === 'contacts') next.focus();
+}
+
+// The form's boxes, by the field each one fills.
+const CONTACT_INPUT = {
+  outlet: 'k-outlet', kind: 'k-kind', reach: 'k-reach', emails: 'k-emails', phone: 'k-phone', website: 'k-website', pitchNotes: 'k-pitch',
+  tier: 'k-tier', blackOwned: 'k-black', beats: 'k-beats', x: 'k-x', instagram: 'k-instagram', facebook: 'k-facebook', status: 'k-status',
+  checkedOn: 'k-checked', checkNotes: 'k-check-notes', source: 'k-source'
+};
+
+function contactForm(id) {
+  const existing = id ? S.contacts.rows.find((c) => c.id === id) : null;
+  const pre = existing || blankContact();
+  return `<form class="dform" id="gc-form" data-kind="contact" data-id="${esc(existing ? existing.id : '')}" novalidate>
+    ${drawerHead(existing ? 'Edit contact' : 'New contact', existing ? existing.outlet : 'Add a contact')}
+    <div class="dbody">
+      ${fieldHTML('k-outlet', 'Outlet', inputHTML('k-outlet', 'text', pre.outlet, 'required maxlength="120" data-autofocus'), '', true)}
+      <div class="grid2">
+        ${fieldHTML('k-kind', 'Type', inputHTML('k-kind', 'text', pre.kind, 'maxlength="120"'), 'For example: local newspaper, TV, nonprofit newsroom.')}
+        ${fieldHTML('k-reach', 'Borough or reach', inputHTML('k-reach', 'text', pre.reach, 'maxlength="120"'), 'For example: Brooklyn, Citywide.')}
+      </div>
+      ${fieldHTML('k-emails', 'Email', inputHTML('k-emails', 'text', pre.emails, 'maxlength="300" autocomplete="off"'), 'One address, or several with semicolons between them.')}
+      <div class="grid2">
+        ${fieldHTML('k-phone', 'Phone', inputHTML('k-phone', 'text', pre.phone, 'maxlength="60" inputmode="tel" autocomplete="off"'))}
+        ${fieldHTML('k-website', 'Website', inputHTML('k-website', 'url', pre.website, 'placeholder="https://"'))}
+      </div>
+      <div class="grid2">
+        ${fieldHTML('k-tier', 'Priority tier', selectHTML('k-tier', [{ key: '', label: 'No tier' }, ...TIERS], pre.tier))}
+        ${fieldHTML('k-beats', 'Beats', inputHTML('k-beats', 'text', pre.beats, 'maxlength="300"'), 'With commas between them: Community, Education.')}
+      </div>
+      <label class="tick"><input type="checkbox" id="k-black" name="k-black"${pre.blackOwned ? ' checked' : ''}><span>Black-owned or Black-centric outlet</span></label>
+      ${fieldHTML('k-pitch', 'Pitch notes', areaHTML('k-pitch', pre.pitchNotes, 'maxlength="1000" class="ta-mid"'), 'What they cover and how they like to be pitched.')}
+      <div class="grid3">
+        ${fieldHTML('k-x', 'X', inputHTML('k-x', 'url', pre.x, 'placeholder="https://"'))}
+        ${fieldHTML('k-instagram', 'Instagram', inputHTML('k-instagram', 'url', pre.instagram, 'placeholder="https://"'))}
+        ${fieldHTML('k-facebook', 'Facebook', inputHTML('k-facebook', 'url', pre.facebook, 'placeholder="https://"'))}
+      </div>
+      <fieldset class="kcheck"><legend>The last check</legend>
+        <div class="grid2">
+          ${fieldHTML('k-status', 'Status', selectHTML('k-status', CONTACT_STATUSES, pre.status))}
+          ${fieldHTML('k-checked', 'Date checked', inputHTML('k-checked', 'date', pre.checkedOn, `max="${todayISO()}"`), '<button type="button" class="btn link small" data-act="contact-today">Set to today</button>')}
+        </div>
+        ${fieldHTML('k-check-notes', 'What the check found', areaHTML('k-check-notes', pre.checkNotes, 'maxlength="2000" class="ta-short"'))}
+        ${fieldHTML('k-source', 'Source', inputHTML('k-source', 'text', pre.source, 'maxlength="500"'), 'The page the details came from.')}
+      </fieldset>
+      <p class="err" id="gc-form-err" role="alert" hidden></p>
+    </div>
+    <div class="dfoot" id="gc-dfoot">
+      ${existing ? `<button type="button" class="btn danger" data-act="delete-contact" data-id="${esc(existing.id)}">Delete</button><span class="spacer"></span>` : ''}
+      <button type="button" class="btn quiet" data-act="close">Cancel</button>
+      <button type="submit" class="btn primary">${existing ? 'Save changes' : 'Add contact'}</button>
+    </div>
+  </form>`;
+}
+
+function collectContact(form) {
+  const c = { id: form.dataset.id || '' };
+  for (const [key, id] of Object.entries(CONTACT_INPUT)) {
+    const box = form.elements[id];
+    c[key] = key === 'blackOwned' ? !!(box && box.checked) : oneLine(box ? box.value : '');
+  }
+  return c;
+}
+
+const CONTACT_GONE = /^That contact is no longer on the list\.$/;
+function dropContact(id) {
+  S.contacts.rows = S.contacts.rows.filter((c) => c.id !== id);
+  redrawContacts();
+  if (S.drawer && S.drawer.type === 'contact-edit') closeDrawer();
+}
+
+async function submitContact(form) {
+  const d = collectContact(form);
+  const [problem, field] = checkContact(d, todayISO());
+  if (problem) return formError(problem, CONTACT_INPUT[field]);
+  const K = S.contacts, existing = d.id ? K.rows.find((c) => c.id === d.id) : null;
+  let saved;
+  try { saved = await withBusy(form, () => api.saveContact(d)); } catch (e) {
+    if (existing && CONTACT_GONE.test(e.message || '')) { toast(e.message); return dropContact(existing.id); }
+    return formError(NOT_SET_UP.test(e.message || '') ? `Contacts need their database setup. ${CONTACTS_SETUP}` : e.message);
+  }
+  if (S.contacts !== K) return closeDrawer();
+  K.rows = sortContacts([...K.rows.filter((c) => c.id !== saved.id), saved]);
+  toast(existing ? 'Contact saved' : `${saved.outlet} added`);
+  redrawContacts();
+  closeDrawer();
+}
+
+async function deleteContact(id) {
+  const K = S.contacts, c = K.rows.find((x) => x.id === id);
+  const form = $('#gc-form', el.drawer);
+  try { await withBusy(form || el.drawer, () => api.deleteContact(id)); } catch (e) {
+    if (CONTACT_GONE.test(e.message || '')) { toast(e.message); return dropContact(id); }
+    return formError(e.message);
+  }
+  toast(c ? `${c.outlet} removed` : 'Contact removed');
+  dropContact(id);
 }
 
 // ---------------------------------------------------------------- guide
@@ -1268,7 +1628,7 @@ function renderGuide() {
         <li><b>Media team:</b> sign in with your email and password.</li>
       </ul>
       <h3 class="mt-gap">Who sees what</h3>
-      <p>${eventsOn() ? "Only brothers who sign in can see the calendar. Brothers can view every post and event, and who is assigned to each. Committee chairs also send requests, attach files, follow their requests through review, and add their committee's events. The media team edits the calendar, reviews requests, assigns posts and coverage, decides who is a chair and who is on the media committee, sees how each post did on Instagram and Threads, and keeps the media playbook in its Playbook tab." : 'Only brothers who sign in can see the calendar. Brothers can view every post. Committee chairs also send requests, attach files, and follow their requests through review. The media team edits the calendar, reviews requests, decides who is a chair, sees how each post did on Instagram and Threads, and keeps the media playbook in its Playbook tab.'}</p>
+      <p>${eventsOn() ? "Only brothers who sign in can see the calendar. Brothers can view every post and event, and who is assigned to each. Committee chairs also send requests, attach files, follow their requests through review, and add their committee's events. The media team edits the calendar, reviews requests, assigns posts and coverage, decides who is a chair and who is on the media committee, sees how each post did on Instagram and Threads, and keeps the media playbook and the media contacts in their own tabs." : 'Only brothers who sign in can see the calendar. Brothers can view every post. Committee chairs also send requests, attach files, and follow their requests through review. The media team edits the calendar, reviews requests, decides who is a chair, sees how each post did on Instagram and Threads, and keeps the media playbook and the media contacts in their own tabs.'}</p>
       <p>For access or questions, contact ${esc(CONTACT)}.</p>
     </div>
     <div>
@@ -1443,6 +1803,7 @@ function drawDrawer(focus) {
   else if (type === 'signin') html = signinView();
   else if (type === 'access') html = accessView();
   else if (type === 'social') html = socialView(data);
+  else if (type === 'contact-edit') html = contactForm(data);
   S.drawer.snap = drawerSnap();
   el.drawer.innerHTML = html;
   if (type === 'request-new' || type === 'request-edit') updateLeadHint();
@@ -2619,6 +2980,35 @@ document.addEventListener('click', (e) => {
     case 'r-notice-close': S.results.notice = null; renderMain(); break;
     case 'playbook-pick': if (canPlaybook() && !S.playbook.busy) playbookPick.click(); break;
     case 'playbook-retry': S.playbook = freshPlaybook(); renderMain(); break;
+    case 'contact-add': if (canContacts()) openDrawer('contact-edit', null, t); break;
+    case 'contact-edit': if (canContacts()) openDrawer('contact-edit', id, t); break;
+    case 'contact-today': { const box = $('#k-checked', el.drawer); if (box) { box.value = todayISO(); box.focus(); } break; }
+    case 'delete-contact': {
+      const foot = $('#gc-dfoot', el.drawer);
+      if (!foot) break;
+      S.drawer.foot = foot.innerHTML;
+      foot.innerHTML = `<div class="confirm"><span>Remove this outlet from the list?</span><button type="button" class="btn quiet" data-act="keep-contact">Keep it</button><button type="button" class="btn danger" data-act="confirm-delete-contact" data-id="${esc(id)}">Remove contact</button></div>`;
+      const k = foot.querySelector('[data-act="keep-contact"]');
+      if (k) k.focus();
+      break;
+    }
+    case 'keep-contact': {
+      const foot = $('#gc-dfoot', el.drawer);
+      if (!foot || !S.drawer || !S.drawer.foot) { drawDrawer(false); break; }
+      foot.innerHTML = S.drawer.foot;
+      const d = foot.querySelector('[data-act="delete-contact"]');
+      if (d) d.focus();
+      break;
+    }
+    case 'confirm-delete-contact': deleteContact(id); break;
+    case 'contacts-import': if (canContacts()) contactsPick.click(); break;
+    case 'contacts-import-run': runContactsImport(); break;
+    case 'contacts-import-cancel': { S.contacts.importing = null; redrawContacts(); const b = el.view.querySelector('[data-act="contacts-import"]'); if (b) b.focus(); break; }
+    case 'contacts-download': if (canContacts()) download(`gil-media-contacts-${todayISO()}.csv`, `\ufeff${contactsCsv(S.contacts.rows)}`, 'text/csv'); break;
+    case 'contacts-retry': S.contacts = freshContacts(); renderMain(); break;
+    case 'c-tier': contactFilter((f) => { f.tier = t.dataset.tier || ''; }, `[data-act="c-tier"][data-tier="${CSS.escape(t.dataset.tier || '')}"]`); break;
+    case 'c-black': contactFilter((f) => { f.black = !f.black; }, '[data-act="c-black"]'); break;
+    case 'c-clear': contactFilter((f) => { Object.assign(f, freshContacts().f); }, '#gc-cq'); break;
     case 'social': openDrawer('social', id, S.drawer ? S.lastTrigger : t); break;
     case 'social-save': saveMatch(id, 'manual'); break;
     case 'social-none': saveMatch(id, 'none'); break;
@@ -2696,6 +3086,7 @@ document.addEventListener('submit', (e) => {
   if (kind === 'post') submitPost(form);
   else if (kind === 'event') submitEvent(form);
   else if (kind === 'request') submitRequest(form);
+  else if (kind === 'contact') submitContact(form);
   else if (kind === 'code') setChapterCode(form);
   else if (['join', 'rejoin', 'staff', 'claim'].includes(kind)) submitSignin(form);
 });
@@ -2709,9 +3100,13 @@ document.addEventListener('change', (e) => {
   else if (t.id === 'e-coverage') { const box = $('#gc-coverage-box', el.drawer); if (box) box.hidden = !t.checked; }
   else if (t.id === 'gc-assign-who') holdAssign();
   else if (t.id === 'r-files') { addFiles([...t.files]); t.value = ''; }
+  else if (t.id === 'gc-c-place') { S.contacts.f.place = t.value; drawContactList(); }
+  else if (t.id === 'gc-c-beat') { S.contacts.f.beat = t.value; drawContactList(); }
+  else if (t.id === 'gc-c-status') { S.contacts.f.status = t.value; drawContactList(); }
 });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'r-date') updateLeadHint();
+  else if (e.target.id === 'gc-cq') { S.contacts.f.q = e.target.value; drawContactList(); }
   else if (e.target.id === 'gc-assign-note') holdAssign();
 });
 // While someone is picked or a note is typed in an Assigned to block, a background refresh leaves the
@@ -2845,6 +3240,9 @@ async function loadData() {
   else S.results = freshResults();
   // The playbook loads when its tab is opened. Anyone but the media team holds nothing of it.
   if (!canPlaybook()) S.playbook = freshPlaybook();
+  // The contacts load when their tab is opened, and again with each refresh while it is open.
+  if (!canContacts()) S.contacts = freshContacts();
+  else if (S.contacts.loaded && S.view === 'contacts' && !S.contacts.error) jobs.push(loadContacts());
   try {
     await Promise.all(jobs);
     S.loadError = '';
@@ -2865,7 +3263,7 @@ let lastRefresh = 0;
 async function quietRefresh(force) {
   if (S.role === 'loading' || S.bootError || S.refreshing) return;
   if (!force && Date.now() - lastRefresh < 30000) return;
-  if (S.drawer && (S.drawer.type === 'signin' || S.drawer.type === 'post-edit' || S.drawer.type === 'event-edit' || S.drawer.type.startsWith('request-'))) return;
+  if (S.drawer && (S.drawer.type === 'signin' || S.drawer.type === 'post-edit' || S.drawer.type === 'event-edit' || S.drawer.type === 'contact-edit' || S.drawer.type.startsWith('request-'))) return;
   S.refreshing = true;
   lastRefresh = Date.now();
   try {

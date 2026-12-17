@@ -25,7 +25,7 @@ This is the official website for Gamma Iota Lambda Chapter of Alpha Phi Alpha Fr
 ├── press.html                  # Press kit for journalists: facts, media contact, and downloads
 ├── events.html                 # Chapter events, with photo carousels
 ├── directory.html              # Brother Directory, and the visiting Brothers form (under Chapter and under Sign in in every page's menu bar)
-├── calendar.html               # Content calendar for the media team and brothers: posts, events, who has each, and the media team's playbook (under Sign in in every page's menu bar)
+├── calendar.html               # Content calendar for the media team and brothers: posts, events, who has each, and the media team's playbook and media contacts (under Sign in in every page's menu bar)
 ├── 404.html                    # Custom not-found page
 ├── style.css                   # All shared styles (single stylesheet)
 ├── sitemap.xml                 # XML sitemap for Google indexing
@@ -288,6 +288,7 @@ Each year, update `scholarship.html`:
 - `assets/calendar/app.js` draws the page; `api-live.js` talks to Supabase and `api-demo.js` runs the demo. Both expose the same methods, and the demo follows the database's rules and uses its sentences for events and assignments. `tests/calendar/events-page.test.mjs` runs the two side by side and fails when they differ.
 - `assets/calendar/charts.js` draws the Results charts: SVG line and column charts and bar lists, each with a hover and keyboard readout and a table view. Their colors are the `--viz-*` values in `calendar.css`, checked for color blindness and contrast.
 - `assets/calendar/sync-health.js` decides what each connected account's card on Results says: fine, needs a new sign-in, or not updating. It is on its own so the tests can check each case.
+- `assets/calendar/contacts.js` holds the rules for the media team's Contacts tab: the workbook's columns, reading a CSV and writing one, the checks the database also makes, and searching the list. The page and the demo share it, and `tests/calendar/contacts.test.mjs` checks it. The list itself is never in this repository: it comes in through the tab's Import. See Media contacts in [`supabase/README.md`](supabase/README.md).
 - `supabase/functions/calendar-social/` is the Edge Function behind Results: `social.js` holds the sign-in and the nightly sync, and `index.ts` connects it to the database on Supabase.
 - `assets/calendar/data.js` lists the categories, programs, formats, platforms, statuses, committees, upload limits, and what an event can ask the media committee for. The database checks the same keys, so change both together. A comment above the platforms says how to bring Facebook back.
 - `assets/calendar/calendar.css` gives the calendar the look of the original version the media team approved: a light palette with old gold, Cormorant Garamond for headings, and Outfit for everything else. The site's nav and footer keep their own look. It loads after `style.css`, styles only elements inside `.gc`, and turns off the site's page-in animation on this page so the side panel stays fixed to the screen.

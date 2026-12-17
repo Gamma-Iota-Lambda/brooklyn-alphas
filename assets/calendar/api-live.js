@@ -4,9 +4,11 @@
 // row level security. Events and assignments are read from their tables and written only through
 // database functions, for everyone. Request files go to the private calendar-files storage bucket.
 // Results come from the tables the calendar-social Edge Function fills each night. The media
-// playbook is one PDF in the same bucket, under docs/, which only the media team can reach.
+// playbook is one PDF in the same bucket, under docs/, which only the media team can reach. The
+// media contacts are a table only the media team reads, written through database functions.
 
 import { PLAYBOOK } from './data.js';
+import { rowToContact, contactPayload } from './contacts.js';
 
 const PAGE = 1000;
 const BUCKET = 'calendar-files';
@@ -471,6 +473,29 @@ export class LiveApi {
       try { await this.client.storage.from(BUCKET).remove(before.map((f) => `${PLAYBOOK.folder}/${f.name}`)); } catch { /* the newest still shows */ }
     }
     return this.playbook();
+  }
+
+  // ------------------------------------------------------------ media contacts (media team)
+
+  // The list, by outlet. Anyone but the media team gets an empty one: the table's rule hides it.
+  async contacts() {
+    const rows = await this.allRows(() => this.client.from('cal_contacts').select('*').order('outlet').order('id'), 'The contacts could not load.');
+    return rows.map(rowToContact);
+  }
+
+  // Adds a contact, or changes the one with this id. Returns it as saved.
+  async saveContact(contact) {
+    return rowToContact(await this.rpc('cal_contact_save', { p_id: contact.id || null, p: contactPayload(contact) }));
+  }
+
+  async deleteContact(id) {
+    await this.rpc('cal_contact_delete', { p_id: id });
+  }
+
+  // Imports rows read from a spreadsheet. A row whose outlet is on the list updates it, or leaves
+  // it alone when nothing differs; the rest are added. Returns {added, updated, unchanged}.
+  async importContacts(rows) {
+    return this.rpc('cal_contacts_import', { p_rows: rows.map(contactPayload) });
   }
 
   async setChapterCode(code) {
