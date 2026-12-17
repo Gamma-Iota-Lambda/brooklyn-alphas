@@ -404,6 +404,8 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.waitForFunction(() => /Example Brother/.test(document.querySelector('.who')?.textContent || ''));
   assert.equal(await page.locator('.tab[data-view="requests"]').isHidden(), true, 'no Requests tab for brothers');
   assert.equal(await page.locator('.tab[data-view="results"]').isHidden(), true, 'no Results tab for brothers');
+  assert.equal(await page.locator('.tab[data-view="playbook"]').isHidden(), true, 'no Playbook tab for brothers');
+  assert.equal(await page.locator('.tab[data-view="contacts"]').isHidden(), true, 'no Contacts tab for brothers');
   assert.equal(await page.locator('#gc-actions').getByRole('button', { name: 'Request a post' }).count(), 0);
   assert.match(await page.textContent('#gc-rail'), /Requests come from committee chairs/);
   assert.equal(await page.locator('[data-act="add-post"]').count(), 0, 'brothers cannot add posts');
@@ -430,6 +432,8 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.locator('.demo .seg', { hasText: 'Chair' }).click();
   await page.waitForFunction(() => /Example Chair/.test(document.querySelector('.who')?.textContent || ''));
   assert.equal(await page.locator('.tab[data-view="results"]').isHidden(), true, 'no Results tab for chairs');
+  assert.equal(await page.locator('.tab[data-view="playbook"]').isHidden(), true, 'no Playbook tab for chairs');
+  assert.equal(await page.locator('.tab[data-view="contacts"]').isHidden(), true, 'no Contacts tab for chairs');
   await page.locator('.tab', { hasText: 'Requests' }).click();
   assert.equal(await page.locator('.req .yours').count(), 1);
   await page.locator('#gc-view').getByRole('button', { name: 'Request a post' }).click();
@@ -513,6 +517,8 @@ const drawer = (page) => page.locator('#gc-drawer');
   assert.equal(await page.locator('[data-act="add-post"], [data-act="add-event"], [data-act="access"]').count(), 0);
   assert.equal(await page.locator('.tab[data-view="requests"]').isHidden(), true);
   assert.equal(await page.locator('.tab[data-view="results"]').isHidden(), true);
+  assert.equal(await page.locator('.tab[data-view="playbook"]').isHidden(), true, 'the playbook is for media team logins only');
+  assert.equal(await page.locator('.tab[data-view="contacts"]').isHidden(), true, 'and so are the media contacts');
   assert.match(await page.textContent('#gc-mine'), /Smoke test event/);
   assert.match(await page.locator('#gc-work [data-work="cover"]').innerText(), /Needs coverage\s*1/, 'he sees what still needs someone');
   await page.locator('#gc-work [data-work="mine"]').click();
@@ -579,6 +585,236 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.locator('.tab', { hasText: 'How it works' }).click();
   await page.waitForSelector('.guide h2');
   await shot(page, 'flow-guide', { fullPage: true });
+
+  step('playbook: the media team adds the PDF, opens it, and replaces it');
+  {
+    const pdf = (words) => Buffer.from(`%PDF-1.4\n% ${words}\n%%EOF\n`);
+    const reads = (link, words) => page.evaluate(async ([u, w]) => (await (await fetch(u)).text()).includes(w), [link, words]);
+    await page.locator('.tab', { hasText: 'Playbook' }).click();
+    await page.waitForSelector('.pbook .empty');
+    assert.match(await page.locator('.pbook').innerText(), /Media team only[\s\S]*No playbook here yet/i);
+    await page.setInputFiles('#gc-playbook-file', { name: 'playbook.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from('not a pdf') });
+    await page.waitForSelector('.pbook [role="alert"]');
+    assert.match(await page.locator('.pbook [role="alert"]').innerText(), /playbook\.docx isn't a PDF/);
+    assert.equal(await page.locator('.pbook-file').count(), 0);
+    // The button opens the computer's file picker.
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.pbook').getByRole('button', { name: 'Add the PDF' }).click()]);
+    await chooser.setFiles({ name: 'GIL Media Infrastructure Playbook.pdf', mimeType: 'application/pdf', buffer: pdf('first edition') });
+    assert.match(await toastSays(page, 'Playbook added'), /The media team can open it from this tab/);
+    await page.waitForSelector('.pbook-file');
+    assert.match(await page.locator('.pbook-file').innerText(), /Media Infrastructure Playbook\s+1 KB · Added October 13, 2026/);
+    assert.equal(await page.locator('.pbook [role="alert"]').count(), 0, 'the earlier message is gone');
+    const openLink = page.locator('.pbook-file a', { hasText: 'Open the playbook' });
+    const first = await openLink.getAttribute('href');
+    assert.match(first, /^blob:/);
+    assert.equal(await openLink.getAttribute('target'), '_blank');
+    assert.equal(await reads(first, 'first edition'), true, 'the link opens the file that was added');
+    assert.equal(await page.locator('.pbook-file a[download]').getAttribute('download'), 'GIL Media Infrastructure Playbook.pdf');
+    await shot(page, 'flow-playbook');
+    await page.setInputFiles('#gc-playbook-file', { name: 'second edition.pdf', mimeType: 'application/pdf', buffer: pdf('second edition') });
+    assert.match(await toastSays(page, 'Playbook replaced'), /sees the new file now/);
+    await page.waitForFunction((old) => { const a = document.querySelector('.pbook-file a.primary'); return !!a && a.getAttribute('href') !== old; }, first);
+    assert.equal(await reads(await openLink.getAttribute('href'), 'second edition'), true);
+    assert.equal(await page.locator('.pbook').getByRole('button', { name: 'Replace the file' }).isEnabled(), true);
+  }
+
+  // Every outlet, address, and number in these steps is made up.
+  {
+    const SAMPLE = ['Demo City Radio', 'Example Heritage Weekly', 'Placeholder TV 9', 'Sample Borough Paper', 'Example Schools Report', 'Sample Queens Ledger'];
+    const outlets = () => page.locator('.clist .contact h3').allInnerTexts();
+    const card = (name) => page.locator('.clist .contact').filter({ has: page.locator('h3', { hasText: new RegExp(`^${name}$`) }) });
+    const focusOn = () => page.evaluate(() => { const a = document.activeElement; return a.id || a.dataset.act || a.tagName; });
+
+    step('contacts: the media team sees the outlets, Tier A first, with what was confirmed and when a re-check is due');
+    await page.locator('.tab', { hasText: 'Contacts' }).click();
+    await page.waitForSelector('.clist .contact');
+    assert.match(await page.locator('.contacts .rhead').innerText(), /Media team only\s+Media contacts\s+The outlets the chapter pitches\./i);
+    assert.deepEqual(await outlets(), SAMPLE);
+    assert.equal(await page.locator('#gc-ccount').innerText(), '6 outlets, Tier A first.');
+    assert.equal(await page.locator('#gc-csum').innerText(),
+      `6 outlets: 3 verified, 1 partly verified, 1 not confirmed, 1 not checked. The oldest check on the list is from ${longDay(-120)}, 2026. The playbook calls for a re-check every quarter, so one is due now.`);
+    const heritage = card('Example Heritage Weekly');
+    assert.deepEqual(await heritage.locator('.tags > *').allInnerTexts(), ['Tier A', 'Verified', 'Black-owned or centric']);
+    assert.equal(await heritage.locator('.ways a[href^="mailto:"]').getAttribute('href'), 'mailto:editors@heritageweekly.example');
+    assert.equal(await heritage.locator('.ways a[href^="tel:"]').getAttribute('href'), 'tel:+12125550101');
+    assert.deepEqual(await heritage.locator('.ways a[target="_blank"]').evaluateAll((links) => links.map((a) => [a.textContent, a.getAttribute('href'), a.rel])), [
+      ['heritageweekly.example', 'https://heritageweekly.example/', 'noopener'],
+      ['Instagram', 'https://www.instagram.com/heritageweekly.example/', 'noopener']
+    ]);
+    assert.equal(await heritage.locator('.hint').innerText(), `Checked ${longDay(-24)}, 2026. Desk address confirmed on the contact page. Source`);
+    // A cell with words besides the address: the address is the link, and the words stay.
+    const borough = card('Sample Borough Paper');
+    assert.deepEqual(await borough.locator('.ways a[href^="mailto:"]').allInnerTexts(), ['desk@boroughpaper.example']);
+    assert.match(await borough.locator('.ways').innerText(), /desk@boroughpaper\.example; tips form on the site/);
+    await shot(page, 'flow-contacts');
+
+    step('contacts: search and filters narrow the list, and each control keeps the focus');
+    await page.locator('#gc-cq').click();
+    await page.keyboard.type('education CITYWIDE');
+    assert.deepEqual(await outlets(), ['Example Heritage Weekly', 'Example Schools Report'], 'every word has to appear, whatever the capitals');
+    assert.equal(await page.locator('#gc-ccount').innerText(), 'Showing 2 of 6 outlets.');
+    assert.equal(await focusOn(), 'gc-cq', 'typing redraws the list and leaves the box alone');
+    await page.locator('[data-act="c-tier"][data-tier="B"]').click();
+    assert.deepEqual(await outlets(), ['Example Schools Report']);
+    assert.deepEqual(await page.evaluate(() => [document.activeElement.dataset.tier, document.activeElement.getAttribute('aria-pressed'), document.querySelector('#gc-cq').value]), ['B', 'true', 'education CITYWIDE'],
+      'the button pressed keeps the focus, and the search keeps its words');
+    await page.selectOption('#gc-c-status', 'verified');
+    await page.waitForSelector('.contacts .empty');
+    assert.match(await page.locator('.contacts .empty').innerText(), /No outlet matches\s+Change the search or the filters to see more\./);
+    assert.equal(await page.locator('#gc-ccount').innerText(), 'Showing 0 of 6 outlets.');
+    await page.locator('.contacts .empty').getByRole('button', { name: 'Clear the filters' }).click();
+    assert.deepEqual(await outlets(), SAMPLE);
+    assert.deepEqual(await page.evaluate(() => [document.activeElement.id, document.querySelector('#gc-cq').value, document.querySelector('#gc-c-status').value]), ['gc-cq', '', '']);
+    await page.selectOption('#gc-c-place', 'Brooklyn');
+    assert.deepEqual(await outlets(), ['Sample Borough Paper']);
+    await page.selectOption('#gc-c-place', '');
+    await page.selectOption('#gc-c-beat', 'Events');
+    assert.deepEqual(await outlets(), ['Sample Borough Paper', 'Sample Queens Ledger']);
+    await page.selectOption('#gc-c-beat', '');
+    await page.locator('[data-act="c-black"]').click();
+    assert.deepEqual(await outlets(), ['Example Heritage Weekly']);
+    await page.locator('[data-act="c-black"]').click();
+    assert.deepEqual(await outlets(), SAMPLE);
+
+    step('contacts: a new outlet is checked before it is saved, in the words the database uses');
+    await page.getByRole('button', { name: 'Add a contact' }).click();
+    await page.waitForSelector('#gc-drawer:not([hidden]) #k-outlet');
+    assert.equal(await page.textContent('#gc-drawer-title'), 'Add a contact');
+    const add = drawer(page).getByRole('button', { name: 'Add contact', exact: true });
+    await add.click();
+    assert.equal(await page.textContent('#gc-form-err'), 'Give the outlet a name.');
+    assert.equal(await focusOn(), 'k-outlet', 'focus goes to the box to fix');
+    await page.fill('#k-outlet', 'sample borough PAPER');
+    await page.fill('#k-website', 'not a link');
+    await add.click();
+    assert.equal(await page.textContent('#gc-form-err'), 'The website must be a link, like https://example.org.');
+    assert.equal(await focusOn(), 'k-website');
+    await page.fill('#k-website', 'newoutlet.example/tips');
+    await add.click();
+    await page.waitForFunction(() => /already on the list/.test(document.querySelector('#gc-form-err')?.textContent || ''));
+    assert.equal(await page.textContent('#gc-form-err'), 'sample borough PAPER is already on the list.');
+    await page.fill('#k-outlet', 'New Example Outlet');
+    await page.fill('#k-kind', 'Digital newsroom');
+    await page.fill('#k-reach', 'Bronx');
+    await page.fill('#k-emails', 'hello@newoutlet.example');
+    await page.fill('#k-phone', '(347) 555-0107');
+    await page.selectOption('#k-tier', 'B');
+    await page.fill('#k-beats', 'Housing, Community');
+    await page.check('#k-black');
+    await page.fill('#k-pitch', 'Pitch by email, a week ahead.');
+    await page.selectOption('#k-status', 'verified');
+    await drawer(page).getByRole('button', { name: 'Set to today' }).click();
+    assert.equal(await page.inputValue('#k-checked'), inDays(0));
+    await shot(page, 'flow-contact-form');
+    await add.click();
+    assert.equal(await toastSays(page, 'New Example Outlet'), 'New Example Outlet added');
+    await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+    assert.deepEqual(await outlets(), [...SAMPLE.slice(0, 5), 'New Example Outlet', 'Sample Queens Ledger'], 'it sits with Tier B, by name');
+    assert.equal(await focusOn(), 'contact-add', 'focus returns to the button that opened the form');
+    const fresh = card('New Example Outlet');
+    assert.deepEqual(await fresh.locator('.tags > *').allInnerTexts(), ['Tier B', 'Verified', 'Black-owned or centric']);
+    assert.equal(await fresh.locator('.csub').innerText(), 'Digital newsroom · Bronx');
+    assert.equal(await fresh.locator('.ways a[href^="tel:"]').getAttribute('href'), 'tel:+13475550107');
+    assert.equal(await fresh.locator('.ways a[target="_blank"]').getAttribute('href'), 'https://newoutlet.example/tips', 'a bare address is saved with https:// in front');
+    assert.equal(await fresh.locator('.hint').innerText(), `Checked ${longDay(0)}, 2026.`);
+    assert.deepEqual(await page.locator('#gc-c-place option').allInnerTexts(), ['Everywhere', 'Brooklyn', 'Queens', 'Bronx', 'Citywide'], 'the filters learn its borough');
+    assert.ok((await page.locator('#gc-c-beat option').allInnerTexts()).includes('Housing'), 'and its beat');
+    assert.match(await page.locator('#gc-csum').innerText(), /^7 outlets: 4 verified, /);
+
+    step('contacts: an outlet is edited, and removed only after a second yes');
+    await fresh.getByRole('button', { name: 'Edit New Example Outlet' }).click();
+    await page.waitForSelector('#gc-drawer:not([hidden]) #k-outlet');
+    assert.equal(await page.textContent('#gc-drawer-title'), 'New Example Outlet');
+    assert.deepEqual([await page.inputValue('#k-website'), await page.isChecked('#k-black'), await page.inputValue('#k-tier'), await page.inputValue('#k-checked')], ['https://newoutlet.example/tips', true, 'B', inDays(0)]);
+    await page.selectOption('#k-status', 'partly');
+    await page.fill('#k-check-notes', 'The phone number is not confirmed.');
+    await drawer(page).getByRole('button', { name: 'Save changes' }).click();
+    assert.equal(await toastSays(page, 'Contact saved'), 'Contact saved');
+    await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+    assert.equal(await fresh.locator('.pill').innerText(), 'Partly verified');
+    assert.equal(await fresh.locator('.hint').innerText(), `Checked ${longDay(0)}, 2026. The phone number is not confirmed.`);
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Edit New Example Outlet', 'focus returns to the card that was edited, which the save redrew');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#gc-drawer:not([hidden]) #k-outlet');
+    await drawer(page).getByRole('button', { name: 'Delete' }).click();
+    assert.match(await page.locator('#gc-dfoot .confirm').innerText(), /Remove this outlet from the list\?/);
+    assert.equal(await focusOn(), 'keep-contact', 'the safe answer has the focus');
+    await page.keyboard.press('Enter');
+    assert.equal(await focusOn(), 'delete-contact');
+    assert.equal(await drawer(page).getByRole('button', { name: 'Save changes' }).count(), 1, 'the form is as it was');
+    assert.equal((await outlets()).length, 7);
+    await drawer(page).getByRole('button', { name: 'Delete' }).click();
+    await drawer(page).getByRole('button', { name: 'Remove contact' }).click();
+    assert.equal(await toastSays(page, 'removed'), 'New Example Outlet removed');
+    await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+    assert.deepEqual(await outlets(), SAMPLE);
+
+    step('contacts: a spreadsheet is read and shown before anything is saved, then imported');
+    // A workbook is turned away, with how to save its sheet as a CSV.
+    await page.setInputFiles('#gc-contacts-file', { name: 'Example Contacts Master.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('PK not a csv') });
+    await page.waitForSelector('.cimport [role="alert"]');
+    assert.match(await page.locator('.cimport').innerText(), /Example Contacts Master\.xlsx\s+That is a spreadsheet workbook\. Open it, go to its Contacts sheet, and save that sheet as a CSV/);
+    await page.locator('.cimport').getByRole('button', { name: 'Close' }).click();
+    assert.equal(await page.locator('.cimport').count(), 0);
+    assert.equal(await focusOn(), 'contacts-import');
+    // The button opens the computer's file picker. The file is the kind Excel's plain "CSV" writes:
+    // Windows text, with one byte for an accent and one for the dash that stands for "none".
+    const sheet = [
+      'Outlet,Ownership/Type,Borough/Reach,Email(s),Website,Priority Tier,Verification Status,Last Checked,Verification Notes,Mail Merge',
+      'demo city radio,,,newsroom@cityradio.example,cityradio.example/contact,A,Verified,10/01/2026,Newsroom address confirmed.,x',
+      'Caf\u00e9 Example Paper,Local weekly,Manhattan,\u0097,cafepaper.example,D,Partly verified,2026-10-01,,y',
+      'Imported Example Wire,Wire service,National,desk@examplewire.example,not a link,B,Not re-checked,,,z'
+    ].join('\r\n');
+    const file = { name: 'contacts.csv', mimeType: 'text/csv', buffer: Buffer.from(sheet, 'latin1') };
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Import a spreadsheet' }).click()]);
+    await chooser.setFiles(file);
+    await page.waitForSelector('.cimport details');
+    const preview = page.locator('.cimport');
+    assert.match(await preview.innerText(), /^Import contacts\.csv\s+3 outlets found: 2 to add, 1 already on the list \(1 would change\)\.\s+What would change on the list \(1 outlet\)\s+Columns not used: Mail Merge\.\s+This file is not saved as UTF-8, so it was read as Windows text\. If an accent or a dash comes out wrong on the list, save the sheet as CSV UTF-8 and import it again\.\s+2 notes on what was read\s+Import 3 outlets\s*Cancel$/);
+    for (const fold of await preview.locator('summary').all()) await fold.click();
+    assert.deepEqual(await preview.locator('details li').allInnerTexts(), [
+      'Demo City Radio: Ownership/Type, Borough/Reach, Email(s), Website, Status, Date Checked, Notes',
+      'Caf\u00e9 Example Paper: tier "D" is not A, B, or C, so it is left out',
+      'Imported Example Wire: website "not a link" is not a link, so it is left out'
+    ]);
+    assert.deepEqual(await outlets(), SAMPLE, 'nothing is saved until Import is pressed');
+    assert.equal(await card('Demo City Radio').locator('.ways a[href^="mailto:"]').innerText(), 'tips@cityradio.example');
+    await shot(page, 'flow-contacts-import');
+    await preview.getByRole('button', { name: 'Import 3 outlets' }).click();
+    assert.equal(await toastSays(page, 'Imported'), 'Imported: 2 added, 1 updated.');
+    await page.waitForFunction(() => !document.querySelector('.cimport'));
+    assert.deepEqual(await outlets(), [...SAMPLE.slice(0, 5), 'Imported Example Wire', 'Sample Queens Ledger', 'Caf\u00e9 Example Paper'], 'an outlet with no tier comes last');
+    const radio = card('Demo City Radio');
+    assert.equal(await radio.locator('.pill').innerText(), 'Verified');
+    assert.equal(await radio.locator('.ways a[href^="mailto:"]').innerText(), 'newsroom@cityradio.example');
+    assert.equal(await radio.locator('.ways a[target="_blank"]').getAttribute('href'), 'https://cityradio.example/contact');
+    assert.equal(await radio.locator('.ways a[href^="tel:"]').innerText(), '646-555-0103', 'a column the sheet lacks leaves its field alone');
+    assert.equal(await radio.locator('.csub').count(), 0, 'an empty cell in a column the sheet has clears the field');
+    assert.equal(await radio.locator('.hint').innerText(), 'Checked October 1, 2026. Newsroom address confirmed.');
+    const cafe = card('Caf\u00e9 Example Paper');
+    assert.deepEqual(await cafe.locator('.tags > *').allInnerTexts(), ['Partly verified'], 'the tier that could not be read was left out');
+    assert.equal(await cafe.locator('.ways a[href^="mailto:"]').count(), 0, 'the dash read as "none"');
+    assert.equal(await card('Imported Example Wire').locator('.ways a[target="_blank"]').count(), 0, 'and so was the website that was not a link');
+
+    step('contacts: the same file again has nothing to import, and the list downloads as a CSV that imports back');
+    await page.setInputFiles('#gc-contacts-file', file);
+    await page.waitForSelector('.cimport');
+    assert.match(await page.locator('.cimport').innerText(), /^contacts\.csv\s+3 outlets found: 0 to add, 3 already on the list \(none would change\)\.\s+The list already matches this file, so there is nothing to import\./);
+    assert.equal(await page.locator('.cimport [data-act="contacts-import-run"]').count(), 0);
+    await page.locator('.cimport').getByRole('button', { name: 'Close' }).click();
+    const [listDl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download CSV' }).click()]);
+    assert.equal(listDl.suggestedFilename(), `gil-media-contacts-${inDays(0)}.csv`);
+    const listCsv = readFileSync(await listDl.path(), 'utf8');
+    assert.ok(listCsv.startsWith('\ufeffOutlet,Ownership/Type,Borough/Reach,Email(s),Phone,Website,Pitch Notes,Priority Tier,Black-Owned/Centric,Beats,X/Twitter,Instagram,Facebook,Status,Date Checked,Notes,Source\r\n'));
+    assert.equal(listCsv.split('\r\n').length, 9, 'the headings and one row per outlet');
+    assert.ok(listCsv.includes('\r\nCaf\u00e9 Example Paper,Local weekly,Manhattan,,,https://cafepaper.example,,,FALSE,,,,,Partly verified,2026-10-01,,'));
+    await page.setInputFiles('#gc-contacts-file', { name: 'downloaded.csv', mimeType: 'text/csv', buffer: Buffer.from(listCsv, 'utf8') });
+    await page.waitForSelector('.cimport');
+    assert.match(await page.locator('.cimport').innerText(), /8 outlets found: 0 to add, 8 already on the list \(none would change\)\./, 'the download is the list, cell for cell');
+    assert.doesNotMatch(await page.locator('.cimport').innerText(), /Windows text/, 'and it is UTF-8, so nothing is said about how it was read');
+    await page.locator('.cimport').getByRole('button', { name: 'Close' }).click();
+    assert.deepEqual(errors, [], 'no browser errors');
+  }
 
   step('results: connected accounts, numbers, and charts with a readout');
   await page.locator('.tab', { hasText: 'Results' }).click();
@@ -736,10 +972,76 @@ const drawer = (page) => page.locator('#gc-drawer');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll');
   await shot(page, 'phone-results', { fullPage: true });
 
+  step('phone: the playbook fits the screen, empty and with its file');
+  await page.locator('.tab', { hasText: 'Playbook' }).click();
+  await page.waitForSelector('.pbook .empty');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll');
+  await page.setInputFiles('#gc-playbook-file', { name: 'playbook.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF\n') });
+  await page.waitForSelector('.pbook-file');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll');
+  await shot(page, 'phone-playbook', { fullPage: true });
+
+  step('phone: the contacts fit the screen, and so does the form');
+  await page.locator('.tab', { hasText: 'Contacts' }).click();
+  await page.waitForSelector('.clist .contact');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll');
+  assert.ok(await page.locator('.clist .contact').evaluateAll((cards) => cards.every((c) => c.scrollWidth <= c.clientWidth)), 'a long address wraps inside its card');
+  await shot(page, 'phone-contacts', { fullPage: true });
+  await page.locator('.clist .contact [data-act="contact-edit"]').first().click();
+  await page.waitForSelector('#gc-drawer:not([hidden]) #k-outlet');
+  await page.waitForTimeout(350); // let the slide-in finish
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll('#gc-drawer input, #gc-drawer select, #gc-drawer textarea, #gc-drawer .dfoot button')].every((x) => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= 390; })), 'every box and button of the form is on the screen');
+  await shot(page, 'phone-contact-form');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#gc-drawer', { state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'no sideways scroll');
+
   step('phone: the site menu still opens');
   await page.click('#hamburger');
   await page.waitForSelector('#mobile-menu.open');
   await page.click('#mobile-close');
+  await ctx.close();
+}
+
+// ------------------------------------------------------------------ the Playbook tab's address
+{
+  const { ctx, page } = await open({ width: 1280, height: 800 });
+  step("playbook: the tab's address opens it for the media team, and opens the calendar for a brother");
+  await page.goto(`${BASE}/calendar.html#playbook`);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.pbook .empty');
+  assert.equal(await page.locator('.tab[aria-selected="true"]').textContent(), 'Playbook');
+  await page.locator('.demo .seg', { hasText: 'Brother' }).click();
+  await page.waitForFunction(() => /Example Brother/.test(document.querySelector('.who')?.textContent || ''));
+  assert.equal(await page.locator('.pbook').count(), 0, 'the view goes when the tab does');
+  assert.equal(await page.locator('.tab[aria-selected="true"]').textContent(), 'Calendar');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('#gc-view .monthbar');
+  assert.equal(await page.locator('.pbook').count(), 0);
+  assert.equal(await page.locator('.tab[data-view="playbook"]').isHidden(), true);
+
+  step("contacts: the tab's address opens it for the media team, and nothing of the list is on the page for anyone else");
+  await page.locator('.demo .seg', { hasText: 'Media team' }).click();
+  await page.waitForFunction(() => /Media team/.test(document.querySelector('.who')?.textContent || ''));
+  await page.goto(`${BASE}/calendar.html#contacts`);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.clist .contact');
+  assert.equal(await page.locator('.tab[aria-selected="true"]').textContent(), 'Contacts');
+  for (const who of ['Chair', 'Media committee', 'Brother', 'Visitor']) {
+    await page.locator('.demo .seg', { hasText: who }).click();
+    await page.waitForFunction(() => !document.querySelector('.contacts'));
+    assert.equal(await page.locator('.tab[data-view="contacts"]').isHidden(), true, `${who}: no Contacts tab`);
+    assert.equal(await page.evaluate(() => /heritageweekly|cityradio|Placeholder TV/.test(document.body.innerHTML)), false, `${who}: no outlet anywhere on the page`);
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('#gc-view .monthbar, #gc-view .agendabar, #gc-view .empty');
+    assert.equal(await page.locator('.contacts').count(), 0, `${who}: the address of the tab opens something else`);
+    assert.equal(await page.evaluate(() => /heritageweekly|cityradio|Placeholder TV/.test(document.body.innerHTML)), false, `${who}: still none after a reload`);
+    await page.locator('.demo .seg', { hasText: 'Media team' }).click();
+    await page.waitForFunction(() => /Media team/.test(document.querySelector('.who')?.textContent || ''));
+    await page.locator('.tab', { hasText: 'Contacts' }).click();
+    await page.waitForSelector('.clist .contact');
+  }
+  assert.deepEqual(errors, [], 'no browser errors');
   await ctx.close();
 }
 
@@ -751,6 +1053,7 @@ const drawer = (page) => page.locator('#gc-drawer');
     const state = JSON.parse(localStorage.getItem('gilcal-demo:v2'));
     delete state.events;
     delete state.assignments;
+    delete state.contacts; // and before it had the media contacts
     state.members = state.members.filter((m) => !m.media).map(({ media, hasEmail, ...m }) => m);
     localStorage.setItem('gilcal-demo:v2', JSON.stringify(state));
     localStorage.setItem('gilcal:cats', JSON.stringify(['chapter'])); // a category choice saved back then
@@ -772,6 +1075,10 @@ const drawer = (page) => page.locator('#gc-drawer');
   await page.getByRole('button', { name: 'Manage access' }).click();
   await page.waitForSelector('.people');
   assert.equal(await page.locator('.person .pill', { hasText: 'Media committee' }).count(), 2, 'the sample media committee joins the saved list');
+  await page.keyboard.press('Escape');
+  await page.locator('.tab', { hasText: 'Contacts' }).click();
+  await page.waitForSelector('.clist .contact');
+  assert.equal(await page.locator('.clist .contact').count(), 6, 'and the sample contacts are there');
   assert.deepEqual(errors, [], 'no browser errors');
   await ctx.close();
 }
@@ -779,4 +1086,4 @@ const drawer = (page) => page.locator('#gc-drawer');
 await browser.close();
 await server.close();
 if (errors.length) { console.error('Browser errors:\n' + errors.join('\n')); process.exit(1); }
-console.log('Demo mode passed: media team, chair, media committee, brother, and visitor at desktop and phone widths, events with coverage and assignments, and the Results tab.');
+console.log('Demo mode passed: media team, chair, media committee, brother, and visitor at desktop and phone widths, events with coverage and assignments, the Results tab, the Playbook tab, and the Contacts tab.');

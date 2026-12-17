@@ -95,6 +95,18 @@ export const FILES = {
   accept: 'image/*,video/*,application/pdf'
 };
 
+// The media playbook: one PDF the media team keeps in the same private bucket and opens from the
+// Playbook tab. Each upload gets a dated name under docs/, and the tab shows the newest. The
+// bucket's rules let only the media team add, open, or remove anything outside a chair's own
+// requests folder, so no one else can reach it.
+export const PLAYBOOK = {
+  folder: 'docs',
+  stem: 'media-playbook',
+  title: 'Media Infrastructure Playbook',
+  download: 'GIL Media Infrastructure Playbook.pdf',
+  maxBytes: FILES.maxBytes
+};
+
 export const MILESTONES = [
   { date: '2026-12-04', label: "Founders' Day", detail: '120 years' },
   { date: '2027-05-05', label: 'GIL Charter Day', detail: '82 years' }

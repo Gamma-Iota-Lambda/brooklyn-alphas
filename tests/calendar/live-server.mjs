@@ -2,7 +2,8 @@
 //   * Postgres: the real migration and seed in PGlite, with row level security enforced per request
 //   * Data API: the parts of PostgREST the calendar uses (table reads and writes, and RPC)
 //   * Auth: anonymous and email/password sessions
-//   * Storage: uploads, signed links, downloads, and removal, with the storage policies enforced
+//   * Storage: uploads, signed links, downloads, a folder's listing, and removal, with the storage
+//     policies enforced
 //   * Edge Functions: the real calendar-social function, talking to a simulated Instagram and Threads
 //     (meta-sim.mjs) instead of Meta's servers, and the real photo-drop function, keeping its photos
 //     and videos in a simulated Storage bucket (storage-sim.mjs). This server answers that
@@ -30,7 +31,7 @@ const TYPES = {
 };
 const IDENT = /^[a-z_][a-z0-9_]*$/;
 const TABLES = new Set(['cal_posts', 'cal_requests', 'cal_members', 'cal_staff', 'dir_brothers', 'dir_messages', 'cal_social_accounts', 'cal_social_posts',
-  'cal_social_post_days', 'cal_social_account_days', 'cal_events', 'cal_assignments']);
+  'cal_social_post_days', 'cal_social_account_days', 'cal_events', 'cal_assignments', 'cal_contacts']);
 // The School Daze photo drop's three codes, as the test database has them.
 export const DROP_UPLOAD_CODE = 'daze-2026-bk';
 export const DROP_REVIEW_CODE = 'organizers only review phrase';
@@ -322,6 +323,29 @@ export async function startLiveServer({ port = 5181, confirmEmail = false, demo 
           return { error: null, path: name, signedURL: `/object/sign/${bucket}/${name}?token=${token}` };
         });
         return send(res, 200, nameParts.length ? { signedURL: out[0].signedURL } : out);
+      }
+      // A folder's contents: POST /object/list/<bucket> { prefix, limit, offset, sortBy }. Storage
+      // answers with what sits right under the prefix and the caller may see: each file by the
+      // last part of its name, with when it was added and its size, and each folder by its name
+      // alone. Someone the rules keep out gets an empty list, not an error.
+      if (path.startsWith('/storage/v1/object/list/') && req.method === 'POST') {
+        const bucket = decodeURIComponent(path.slice('/storage/v1/object/list/'.length));
+        const b = await body(req);
+        const prefix = String(b.prefix || '').replace(/^\/+|\/+$/g, '');
+        const under = prefix ? `${prefix}/` : '';
+        const rows = await serial(() => h.select(principal(req),
+          'select id, name, created_at, metadata from storage.objects where bucket_id = $1 and left(name, $2) = $3 order by name', [bucket, under.length, under]));
+        const out = new Map();
+        for (const r of rows) {
+          const [first, ...deeper] = r.name.slice(under.length).split('/');
+          if (deeper.length) { if (!out.has(first)) out.set(first, { name: first, id: null, updated_at: null, created_at: null, last_accessed_at: null, metadata: null }); continue; }
+          const at = new Date(r.created_at).toISOString();
+          out.set(first, { name: first, id: r.id, updated_at: at, created_at: at, last_accessed_at: at, metadata: r.metadata || {} });
+        }
+        const list = [...out.values()].sort((x, y) => x.name.localeCompare(y.name));
+        if (b.sortBy && b.sortBy.order === 'desc') list.reverse();
+        const from = Number(b.offset) || 0;
+        return send(res, 200, list.slice(from, from + (Number(b.limit) || 100)));
       }
       // The photo drop's signed links, which its function hands to the pages. Storage sends a
       // signed file with Expires at the link's end and lets any page read it. Asked for a range
