@@ -25,7 +25,7 @@ This is the official website for Gamma Iota Lambda Chapter of Alpha Phi Alpha Fr
 ├── press.html                  # Press kit for journalists: facts, media contact, and downloads
 ├── events.html                 # Chapter events, with photo carousels
 ├── directory.html              # Brother Directory, and the visiting Brothers form (under Chapter and under Sign in in every page's menu bar)
-├── calendar.html               # Content calendar for the media team and brothers: posts, events, and who has each (under Sign in in every page's menu bar)
+├── calendar.html               # Content calendar for the media team and brothers: posts, events, who has each, and the media team's playbook (under Sign in in every page's menu bar)
 ├── 404.html                    # Custom not-found page
 ├── style.css                   # All shared styles (single stylesheet)
 ├── sitemap.xml                 # XML sitemap for Google indexing

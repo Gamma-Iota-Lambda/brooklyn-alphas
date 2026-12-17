@@ -40,7 +40,7 @@ This folder holds everything the live mode needs:
 - **Brothers** sign in once with the chapter code, their name, and a PIN of 4 to 6 digits. They view the whole calendar, including captions and notes, every event, and who is assigned to each post and event. On another phone or computer they sign in with their name and PIN. A name stays signed in on one device at a time.
 - **Committee chairs** are brothers the media team has marked as chairs. They sign in the same way. They also see the request queue, send post requests with photos, videos, or PDFs attached, and edit their own requests until the media team reviews them. Every request comes from a chair. Chairs also add events, and change or remove the events they added.
 - **The media committee** is the media team plus the Brothers the media team marks in Manage access. A marked Brother keeps signing in with his name and PIN. Posts and event coverage can be assigned to him, he sees what is assigned to him and which events still need coverage, and he gets no media team powers.
-- **The media team** signs in with an email and password, then enters the media code once. They add and edit posts, add and change any event, review requests, open request files, choose the chairs and the media committee, assign posts and event coverage, reset PINs, and remove brothers.
+- **The media team** signs in with an email and password, then enters the media code once. They add and edit posts, add and change any event, review requests, open request files, choose the chairs and the media committee, assign posts and event coverage, keep the media playbook, reset PINs, and remove brothers.
 
 The database enforces all of this, down to who can open each file. The page only shows what the database allows.
 
@@ -54,6 +54,17 @@ Chairs attach files in the request form: up to 10 per request, 50 MB each, as ph
 - Only the chair who sent a file and the media team can open it. The page opens files through links that last an hour.
 - When a chair removes a file from his request and saves, the file is deleted.
 - The Free plan includes 1 GB of file storage, enough for a few hundred photos or a few dozen short videos. To make room, open Storage in the Supabase dashboard, then `calendar-files`, and delete files from posts that have already gone out. The dashboard shows when each file was added. A request whose files are gone lists them as no longer available. The School Daze photos count toward the same 1 GB until they are deleted; see Photo drop below.
+
+## Media playbook
+
+The **Playbook** tab holds the chapter's media playbook, one PDF, for the media team. Committee chairs, Brothers on the media committee, and other Brothers get neither the tab nor the file.
+
+- The file lives in the same private `calendar-files` bucket, under `docs/`. It is not in this repository, which is public.
+- No migration is needed. The request-file rules already close everything outside a chair's own `requests/<his member id>/` folder to everyone but the media team, and `database.test.mjs` checks that for `docs/`.
+- To add the playbook, sign in as the media team, open Playbook, and choose **Add the PDF**. To put out a new edition, choose **Replace the file**. The new file goes in first, then the earlier one is removed.
+- The tab opens the file through a link that lasts an hour, and makes a new link as that one runs out.
+- Each file is named for when it was added, as in `docs/media-playbook-20261217T180233-ab12.pdf`, and the tab shows the newest. A file dropped into `docs/` from the Supabase dashboard shows up too if its name follows that pattern.
+- To open the playbook to chairs or to every Brother later, add a `select` rule on `storage.objects` for `docs/` in a new migration, and change `canPlaybook` in `assets/calendar/app.js` to match.
 
 ## Request emails
 
@@ -294,7 +305,7 @@ From the repository root:
 ```bash
 npm install --no-save @electric-sql/pglite@0.5.8 playwright@1.56.0
 npx playwright install chromium        # once
-node --test "tests/calendar/*.test.mjs"  # 192 tests: access rules, sign-in, chairs, requests, files, review, upgrading, emails, events, coverage, assignments, results, the Edge Functions, the Results account states, the directory, the photo drop, and the site's menus
+node --test "tests/calendar/*.test.mjs"  # 193 tests: access rules, sign-in, chairs, requests, files, the playbook, review, upgrading, emails, events, coverage, assignments, results, the Edge Functions, the Results account states, the directory, the photo drop, and the site's menus
 node tests/calendar/demo-smoke.mjs     # the demo in a real browser, at desktop and phone widths
 node tests/calendar/live-smoke.mjs     # live mode against a local stand-in for Supabase, before and after the events migration
 node tests/calendar/photo-drop-smoke.mjs  # the School Daze photo drop: a guest, an organizer, the slideshow, and a video from the committee

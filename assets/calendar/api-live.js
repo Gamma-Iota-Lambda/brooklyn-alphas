@@ -3,7 +3,10 @@
 // Brothers and chairs write through database functions; the media team edits posts directly under
 // row level security. Events and assignments are read from their tables and written only through
 // database functions, for everyone. Request files go to the private calendar-files storage bucket.
-// Results come from the tables the calendar-social Edge Function fills each night.
+// Results come from the tables the calendar-social Edge Function fills each night. The media
+// playbook is one PDF in the same bucket, under docs/, which only the media team can reach.
+
+import { PLAYBOOK } from './data.js';
 
 const PAGE = 1000;
 const BUCKET = 'calendar-files';
@@ -16,6 +19,28 @@ function friendlyStorage(error) {
   if (/mime type|not supported/i.test(msg)) return 'That kind of file can\'t be attached. Attach photos, videos, or PDFs.';
   if (/row-level security|unauthorized|403/i.test(msg)) return 'Only committee chairs and the media team can attach files.';
   return friendly(error, 'The file could not upload. Try again.');
+}
+
+// The same, for the media playbook.
+function friendlyPlaybook(error, fallback) {
+  const msg = (error && (error.message || error.error)) || '';
+  if (/maximum allowed size|too large|exceeded/i.test(msg)) return 'That file is over 50 MB. Save a smaller PDF and add that.';
+  if (/mime type|not supported/i.test(msg)) return 'The playbook must be a PDF.';
+  if (/row-level security|unauthorized|403/i.test(msg)) return 'Only the media team can change the playbook.';
+  return friendly(error, fallback);
+}
+
+// A playbook file's name carries when it was added, so the newest sorts last:
+// media-playbook-20261217T180233-ab12.pdf
+const playbookName = () => `${PLAYBOOK.stem}-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '')}-${randomId().slice(0, 4)}.pdf`;
+const isPlaybookName = (name) => typeof name === 'string' && name.startsWith(`${PLAYBOOK.stem}-`) && /\.pdf$/i.test(name);
+
+// Every playbook file in docs/, oldest first. Anyone but the media team gets an empty list: the
+// bucket's rules hide the folder from them.
+async function playbookFiles(client) {
+  const { data, error } = await client.storage.from(BUCKET).list(PLAYBOOK.folder, { limit: 100, sortBy: { column: 'name', order: 'asc' } });
+  if (error) throw new Error(friendlyPlaybook(error, 'The playbook could not load.'));
+  return (data || []).filter((f) => f && isPlaybookName(f.name)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // A storage-safe file name: letters, digits, dots, dashes, and underscores.
@@ -422,6 +447,30 @@ export class LiveApi {
     const { data, error } = await this.client.storage.from(BUCKET).createSignedUrls(paths, 3600);
     if (error) throw new Error(friendlyStorage(error));
     return Object.fromEntries((data || []).filter((d) => d.signedUrl && !d.error).map((d) => [d.path, d.signedUrl]));
+  }
+
+  // ------------------------------------------------------------ media playbook (media team)
+
+  // The playbook the tab shows, or null when none has been added: {path, size, addedAt}.
+  async playbook() {
+    const newest = (await playbookFiles(this.client)).pop();
+    if (!newest) return null;
+    const meta = newest.metadata || {};
+    return { path: `${PLAYBOOK.folder}/${newest.name}`, size: Number(meta.size) || 0, addedAt: newest.created_at || newest.updated_at || '' };
+  }
+
+  // Adds a playbook PDF, then removes the files it replaces. The new file goes in first, so the
+  // tab is never left without one. If the cleanup fails, the older file stays in storage and the
+  // tab still shows the newest.
+  async playbookUpload(file) {
+    const before = await playbookFiles(this.client);
+    const path = `${PLAYBOOK.folder}/${playbookName()}`;
+    const { error } = await this.client.storage.from(BUCKET).upload(path, file, { contentType: 'application/pdf', upsert: false });
+    if (error) throw new Error(friendlyPlaybook(error, 'The playbook could not upload. Try again.'));
+    if (before.length) {
+      try { await this.client.storage.from(BUCKET).remove(before.map((f) => `${PLAYBOOK.folder}/${f.name}`)); } catch { /* the newest still shows */ }
+    }
+    return this.playbook();
   }
 
   async setChapterCode(code) {

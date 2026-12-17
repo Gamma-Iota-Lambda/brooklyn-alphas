@@ -330,6 +330,43 @@ test('request files: chairs upload to their own folder, and only they and the me
   assert.equal((await h.select(staff, `delete from storage.objects where name = $1 returning name`, [theirs])).length, 1);
 });
 
+// The Playbook tab keeps one PDF under docs/ in the same bucket. It adds no rule of its own: the
+// request-file rules already close everything outside a chair's requests folder to all but the
+// media team. This test holds that door shut.
+test('the media playbook: only the media team can add, see, or remove a file under docs/', async () => {
+  const h = await createDb();
+  await h.setNow(NOW);
+  const staff = await h.staff();
+  const chair = await h.chair('Farid Adenuga', 'Social & Fundraising');
+  const shooter = await h.mediaBrother('Chris Gooding');
+  const bro = await h.member('Tyler Ware');
+  const playbook = 'docs/media-playbook-20261217T180233-ab12.pdf';
+  const names = async (who) => (await h.select(who, 'select name from storage.objects order by name')).map((r) => r.name);
+  const remove = async (who, name) => (await h.select(who, `delete from storage.objects where name = $1 returning name`, [name])).length;
+
+  for (const [who, label] of [[chair, 'a chair'], [shooter, 'a Brother on the media committee'], [bro, 'a brother']]) {
+    await assert.rejects(() => h.upload(who, playbook), /row-level security/, `${label} cannot add a playbook`);
+    // Not under a folder named for him either: a chair's own folder is requests/<his id>/ only.
+    await assert.rejects(() => h.upload(who, `docs/${who.memberId}/media-playbook.pdf`), /row-level security/, `${label} cannot add one under his own id`);
+  }
+  await assert.rejects(() => h.upload(null, playbook), /row-level security|permission denied/, 'a visitor cannot add a playbook');
+
+  await h.upload(staff, playbook);
+  assert.deepEqual(await names(staff), [playbook], 'the media team sees the playbook');
+  const second = await h.staff('Jessy Dwyer');
+  assert.deepEqual(await names(second), [playbook], 'every media team login sees it, not only the one who added it');
+  for (const [who, label] of [[chair, 'a chair'], [shooter, 'a Brother on the media committee'], [bro, 'a brother'], [null, 'a visitor']]) {
+    assert.deepEqual(await names(who), [], `${label} does not see the playbook`);
+    assert.equal(await remove(who, playbook), 0, `${label} cannot remove the playbook`);
+  }
+
+  // Replacing it: the new file goes in, then the earlier one comes out. Any media team login can.
+  const newer = 'docs/media-playbook-20270115T140000-cd34.pdf';
+  await h.upload(second, newer);
+  assert.equal(await remove(second, playbook), 1);
+  assert.deepEqual(await names(staff), [newer]);
+});
+
 test('upgrading a project that ran the first version keeps its data and switches to chairs and files', async () => {
   const h = await createDb({ migrations: ['20261013000100_content_calendar.sql'] });
   await h.setNow(NOW);

@@ -690,6 +690,105 @@ assert.equal(await phone.page.getAttribute('#gc-work [data-work="mine"]', 'aria-
 assert.equal(await phone.page.locator('.tab[data-view="results"]').isHidden(), true);
 assert.equal(await phone.page.locator('[data-act="add-post"], [data-act="access"]').count(), 0);
 
+// ------------------------------------------------------------------ the media playbook
+// One PDF under docs/ in the request files' bucket. Only a media team login can list it, open it,
+// add one, or remove one. Jean Louis is a chair on the media committee, the closest anyone else
+// comes, and he gets neither the tab nor the file.
+{
+  const EDITION_1 = { name: 'GIL Media Infrastructure Playbook.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% first edition\n%%EOF\n') };
+  const EDITION_2 = { name: 'playbook, second edition.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% second edition\n%%EOF\n') };
+  const playbookKeys = () => [...server.files.keys()].filter((k) => k.startsWith('calendar-files/docs/')).sort();
+  // Asks Storage directly from the page, with the page's own session.
+  const store = (page, calls) => page.evaluate(async (list) => {
+    const saved = JSON.parse(localStorage.getItem('gilcal.auth') || 'null');
+    const headers = { apikey: 'sb_publishable_test', 'Content-Type': 'application/json' };
+    if (saved) headers.Authorization = `Bearer ${saved.access_token}`;
+    const out = [];
+    for (const [method, path, body] of list) {
+      const r = await fetch(`/storage/v1/object/${path}`, { method, headers, body: JSON.stringify(body) });
+      out.push({ status: r.status, body: await r.json().catch(() => null) });
+    }
+    return out;
+  }, calls);
+
+  step('the media team opens the Playbook tab, which starts empty, and adds the PDF');
+  const viewBeforePlaybook = await media.page.locator('.tab[aria-selected="true"]').getAttribute('data-view');
+  await media.page.locator('.tab', { hasText: 'Playbook' }).click();
+  await media.page.waitForSelector('.pbook .empty');
+  assert.match(await media.page.locator('.pbook').innerText(), /Media team only[\s\S]*No playbook here yet/i);
+  await media.page.setInputFiles('#gc-playbook-file', [NOTE]);
+  await media.page.waitForSelector('.pbook [role="alert"]');
+  assert.match(await media.page.locator('.pbook [role="alert"]').innerText(), /notes\.txt isn't a PDF/);
+  assert.deepEqual(playbookKeys(), [], 'a file that is not a PDF is never sent');
+  const [chooser] = await Promise.all([media.page.waitForEvent('filechooser'), media.page.locator('.pbook [data-act="playbook-pick"]').click()]);
+  await chooser.setFiles(EDITION_1);
+  await toast(media.page, /Playbook added/);
+  await media.page.waitForSelector('.pbook-file');
+  const firstKeys = playbookKeys();
+  assert.equal(firstKeys.length, 1);
+  assert.match(firstKeys[0], /^calendar-files\/docs\/media-playbook-\d{8}T\d{6}-[0-9a-f]{4}\.pdf$/, 'the file is named for when it was added');
+  assert.match(await media.page.locator('.pbook-file').innerText(), /Media Infrastructure Playbook\s+1 KB · Added [A-Z][a-z]+ \d{1,2}, \d{4}/);
+  const openLink = media.page.locator('.pbook-file a', { hasText: 'Open the playbook' });
+  const link1 = await openLink.getAttribute('href');
+  assert.match(link1, /\/storage\/v1\/object\/sign\/calendar-files\/docs\/media-playbook-/);
+  const got1 = await media.page.request.get(link1);
+  assert.equal(got1.status(), 200);
+  assert.equal(got1.headers()['content-type'], 'application/pdf');
+  assert.match((await got1.body()).toString(), /first edition/);
+  const save1 = await media.page.locator('.pbook-file a[download]').getAttribute('href');
+  assert.match(save1, /download=GIL%20Media%20Infrastructure%20Playbook\.pdf/);
+  assert.match((await media.page.request.get(save1)).headers()['content-disposition'] || '', /attachment; filename="GIL Media Infrastructure Playbook\.pdf"/);
+  await shot(media.page, 'playbook');
+  await reload(media.page);
+  await media.page.waitForSelector('.pbook-file');
+  assert.equal(await media.page.locator('.tab[aria-selected="true"]').textContent(), 'Playbook', 'the tab is still there after a reload, with its file');
+
+  step('a chair on the media committee gets no Playbook tab, and Storage refuses him the file');
+  await reload(phone.page);
+  assert.equal(await phone.page.locator('.tab[data-view="playbook"]').isHidden(), true);
+  await phone.page.goto(`${server.origin}/calendar.html#playbook`);
+  await reload(phone.page);
+  await phone.page.waitForSelector('#gc-view .row, #gc-view .agendabar, #gc-view .monthbar');
+  assert.equal(await phone.page.locator('.pbook').count(), 0, 'the address of the tab opens the calendar for him');
+  assert.notEqual(await phone.page.locator('.tab[aria-selected="true"]').getAttribute('data-view'), 'playbook');
+  const playbookPath = firstKeys[0].slice('calendar-files/'.length);
+  const refused = await store(phone.page, [
+    ['POST', 'list/calendar-files', { prefix: 'docs', limit: 100, offset: 0, sortBy: { column: 'name', order: 'asc' } }],
+    ['POST', 'sign/calendar-files', { expiresIn: 3600, paths: [playbookPath] }],
+    ['DELETE', 'calendar-files', { prefixes: [playbookPath] }]
+  ]);
+  assert.deepEqual(refused[0], { status: 200, body: [] }, 'the folder looks empty to him');
+  assert.equal(refused[1].body[0].signedURL, null, 'Storage makes him no link');
+  assert.deepEqual(refused[2].body, [], 'he removes nothing');
+  // A later date in the name would make a file of his the one the tab shows, if Storage took it.
+  const planted = await phone.page.evaluate(async () => {
+    const saved = JSON.parse(localStorage.getItem('gilcal.auth'));
+    const form = new FormData();
+    form.append('', new File(['%PDF-1.4 not the playbook'], 'planted.pdf', { type: 'application/pdf' }));
+    const r = await fetch('/storage/v1/object/calendar-files/docs/media-playbook-99991231T235959-ffff.pdf', {
+      method: 'POST', headers: { apikey: 'sb_publishable_test', Authorization: `Bearer ${saved.access_token}` }, body: form
+    });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  });
+  assert.equal(planted.status, 400);
+  assert.match(planted.body.message, /row-level security/);
+  assert.deepEqual(playbookKeys(), firstKeys, 'the playbook is untouched');
+  await phone.page.goto(`${server.origin}/calendar.html`);
+  await ready(phone.page);
+
+  step('the media team replaces the playbook: the new file opens, and the earlier one is gone');
+  await media.page.setInputFiles('#gc-playbook-file', [EDITION_2]);
+  await toast(media.page, /Playbook replaced/);
+  await media.page.waitForFunction((old) => { const a = document.querySelector('.pbook-file a.primary'); return !!a && a.getAttribute('href') !== old; }, link1);
+  const secondKeys = playbookKeys();
+  assert.equal(secondKeys.length, 1, 'storage holds one playbook');
+  assert.notEqual(secondKeys[0], firstKeys[0]);
+  const link2 = await openLink.getAttribute('href');
+  assert.match((await (await media.page.request.get(link2)).body()).toString(), /second edition/);
+  assert.equal((await media.page.request.get(link1)).status(), 404, 'the earlier file no longer opens');
+  await media.page.locator(`.tab[data-view="${viewBeforePlaybook}"]`).click();
+}
+
 // ------------------------------------------------------------------ a second device
 step('signing in on a laptop needs the right PIN, and signs out the phone');
 const laptop = await open('laptop', DESKTOP);
@@ -924,4 +1023,4 @@ if (errors.length) {
   console.error('Browser errors:\n' + errors.join('\n'));
   process.exit(1);
 }
-console.log('Live mode passed: visitors locked out, the page before and after the events migration, a brother who views, a chair who requests with files and adds an event, coverage and assignments, the media team, and Results.');
+console.log('Live mode passed: visitors locked out, the page before and after the events migration, a brother who views, a chair who requests with files and adds an event, coverage and assignments, the media playbook, the media team, and Results.');
